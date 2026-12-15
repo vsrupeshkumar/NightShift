@@ -1,0 +1,681 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, relative } from "node:path";
+import {
+  AgentWorkflowRunner,
+  FileOmegaDurableTaskJournalStore,
+  OmegaRuntime,
+  ProviderRegistry,
+  ToolRegistry,
+  agentStep,
+  defineWorkflow,
+  inputStep,
+  outputStep,
+  tool,
+  toolStep,
+} from "@future-agi/omega-core";
+import type { JsonObject, JsonValue } from "@future-agi/omega-core";
+import type { NightShiftConfig, Secrets } from "./config.ts";
+import { changesSince, commitOnce, diffSince, git, prepareWorktree, pushBranch } from "./git.ts";
+import type { GitHubClient, PullRequestInfo } from "./github.ts";
+import { inspect, runCommand, type TestRun } from "./inspector.ts";
+import type { NightLog } from "./log.ts";
+import { factsMessage, SCRIBE_INSTRUCTIONS, type PrFacts, type ScribeModel } from "./model.ts";
+import { renderPrBody, renderReceipt, type ReceiptInput } from "./receipt.ts";
+import type { AnalysisTarget, GateResult, SonarApi, SonarIssue } from "./sonar.ts";
+import { recordEffect, type AttemptOutcome, type FoundIssue, type GateSummary, type NightPaths, type PrRef, type Verdict } from "./state.ts";
+import { runTirion, type TirionStatus } from "./tirion.ts";
+import type { TrustLedger } from "./trust.ts";
+import { errorMessage, formatDuration, readJson, sleep, writeJsonAtomic } from "./util.ts";
+
+/** The eight steps every fix goes through, in order. */
+export const WORK_STEPS = ["brief", "fix", "inspect", "explain", "commit", "publish", "gate", "record"] as const;
+export type WorkStep = (typeof WORK_STEPS)[number];
+
+/** One attempt at one issue: the workflow's input. Everything a step needs to redo its work after a restart is here. */
+export interface Job {
+  readonly night: string;
+  readonly runId: string;
+  readonly attempt: number;
+  readonly issue: SonarIssue;
+  readonly branch: string;
+  readonly worktree: string;
+  readonly baseSha: string;
+  /** Where the worktree is reset before Tirion starts: the base, or the previous attempt's commit for a repair. */
+  readonly startSha: string;
+  readonly repairOf: readonly FoundIssue[];
+  readonly pr: PrRef | null;
+}
+
+export interface CrewHooks {
+  /** Called after a tool step's work is done and before Omega checkpoints it. Tests use it to freeze the crew there. */
+  readonly afterToolWork?: (step: WorkStep, runId: string) => void | Promise<void>;
+}
+
+export interface Crew {
+  readonly config: NightShiftConfig;
+  readonly secrets: Secrets;
+  readonly env: NodeJS.ProcessEnv;
+  readonly night: string;
+  readonly paths: NightPaths;
+  readonly log: NightLog;
+  readonly sonar: SonarApi;
+  readonly github: GitHubClient | null;
+  readonly trust: TrustLedger;
+  readonly scribe: ScribeModel;
+  readonly baseTests: TestRun;
+  readonly gitEnv: Record<string, string>;
+  readonly tirionEnv: Record<string, string>;
+  readonly hooks?: CrewHooks;
+}
+
+interface BriefOut {
+  readonly file: string;
+  readonly chars: number;
+  readonly ruleName: string;
+}
+interface FixOut {
+  readonly status: TirionStatus;
+  readonly exitCode: number | null;
+  readonly outcome: string | null;
+  readonly seconds: number;
+  readonly note: string;
+  readonly sessionId: string | null;
+  readonly commandLine: readonly string[];
+}
+interface InspectOut {
+  readonly accepted: boolean;
+  readonly infra: boolean;
+  readonly reasons: readonly string[];
+  readonly files: readonly { path: string; added: number; removed: number }[];
+  readonly linesChanged: number;
+  readonly tests: TestRun | null;
+  readonly message: string;
+}
+interface CommitOut {
+  readonly committed: boolean;
+  readonly sha: string | null;
+}
+interface PublishOut {
+  readonly published: boolean;
+  readonly pr: PrRef | null;
+  readonly error: string | null;
+}
+interface GateOut extends GateSummary {
+  readonly newIssues: readonly FoundIssue[];
+}
+
+const INFRA: readonly TirionStatus[] = ["spawn_failed", "connection_lost", "malformed", "not_found", "cancelled"];
+const ACTOR: Record<WorkStep, "Dispatcher" | "Fixer" | "Inspector" | "Scribe" | "Courier"> = {
+  brief: "Dispatcher",
+  fix: "Fixer",
+  inspect: "Inspector",
+  explain: "Scribe",
+  commit: "Courier",
+  publish: "Courier",
+  gate: "Inspector",
+  record: "Dispatcher",
+};
+
+const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+export const label = (issue: SonarIssue): string => `${issue.rule.split(":").pop()} in ${issue.path}${issue.line ? `:${issue.line}` : ""}`;
+
+async function codeAround(crew: Crew, job: Job): Promise<string> {
+  const shown = await git(crew.config.repo.path, ["show", `${job.startSha}:${job.issue.path}`], { allowFail: true });
+  if (shown.code !== 0) return "(the file could not be read from the base commit)";
+  const lines = shown.stdout.split("\n");
+  const at = job.issue.line ?? 1;
+  const from = Math.max(1, at - 12);
+  const to = Math.min(lines.length, at + 12);
+  const width = String(to).length;
+  const out: string[] = [];
+  for (let n = from; n <= to; n++) out.push(`${n === at ? ">" : " "} ${String(n).padStart(width)} | ${lines[n - 1] ?? ""}`);
+  return out.join("\n");
+}
+
+export function renderBrief(job: Job, rule: { name: string; description: string }, code: string, config: NightShiftConfig): string {
+  const { issue } = job;
+  const meta = { issueKey: issue.key, rule: issue.rule, path: issue.path, line: issue.line, attempt: job.attempt, repairOf: job.repairOf };
+  const lines = [
+    `<!-- nightshift-brief ${JSON.stringify(meta)} -->`,
+    "# Fix one SonarQube issue",
+    "",
+    "You are the Fixer on Night Shift, a crew that works overnight while the team sleeps. Make the smallest change that resolves exactly this issue and keeps behaviour the same.",
+    "",
+    `- Issue: \`${issue.rule}\` (${issue.severity} ${issue.type}): ${issue.message}`,
+    `- Where: \`${issue.path}\`${issue.line ? ` line ${issue.line}` : ""}`,
+    `- Rule: ${rule.name}`,
+    "",
+    "## Code around it",
+    "",
+    "```",
+    code,
+    "```",
+    "",
+  ];
+  if (rule.description) lines.push("## What the rule says", "", rule.description.slice(0, 1_500), "");
+  if (job.repairOf.length > 0) {
+    lines.push("## SonarQube found new issues in your previous attempt", "", "Fix these as well, without undoing the original fix:", "");
+    for (const found of job.repairOf) lines.push(`- \`${found.rule}\` at \`${found.path}${found.line ? `:${found.line}` : ""}\`: ${found.message}`);
+    lines.push("");
+  }
+  lines.push(
+    "## The rules for this change",
+    "",
+    `- Change only \`${issue.path}\`${config.guard.allowOtherFiles ? " unless another file must change with it" : ""}. Do not edit tests, lockfiles, CI or SonarQube settings.`,
+    `- Keep the change under ${config.guard.maxChangedLines} changed lines.`,
+    `- The tests (\`${config.checks.test.join(" ")}\`) must still pass. You may run them.`,
+    "- Do not commit, push or open a pull request. Night Shift's Inspector checks your work and its Courier publishes it.",
+    "- When you are done, reply in one or two sentences: what you changed, and why it keeps behaviour the same.",
+  );
+  return lines.join("\n");
+}
+
+function verdictOf(inspection: InspectOut, publish: PublishOut, gate: GateOut): Verdict {
+  if (inspection.infra) return "error";
+  if (!inspection.accepted) return "rejected";
+  if (!publish.published) return "error";
+  if (gate.state === "OK") return "shipped";
+  if (gate.state === "ERROR") return "gate-failed";
+  return "awaiting-gate";
+}
+
+function summaryOf(verdict: Verdict, inspection: InspectOut, publish: PublishOut, gate: GateOut): string {
+  const where = publish.pr ? (publish.pr.local ? `local branch ${publish.pr.branch}` : `PR #${publish.pr.number}`) : "";
+  switch (verdict) {
+    case "shipped":
+      return `${where} passed SonarQube's quality gate (${plural(inspection.linesChanged, "line")} changed; tests green).`;
+    case "awaiting-gate":
+      return `${where} is published; ${gate.detail}`;
+    case "gate-failed":
+      return `${where} failed SonarQube's quality gate: ${gate.detail}`;
+    case "rejected":
+      return `Inspector rejected the change: ${inspection.reasons.join("; ")}.`;
+    case "error":
+      return inspection.infra ? `The Fixer could not run: ${inspection.reasons.join("; ")}.` : `Publishing failed: ${publish.error ?? "unknown error"}.`;
+  }
+}
+
+function prTitle(issue: SonarIssue): string {
+  const text = `Night Shift: ${issue.rule.split(":").pop()} · ${issue.message}`;
+  return text.length > 96 ? `${text.slice(0, 95)}…` : text;
+}
+
+function toPrRef(pr: PullRequestInfo, branch: string, headSha: string): PrRef {
+  return { branch, local: false, number: pr.number, url: pr.url, nodeId: pr.nodeId, headSha };
+}
+
+/** Builds the per-issue Omega workflow. Each tool is idempotent, so Omega may run one again after a crash. */
+export function buildFixWorkflow(crew: Crew) {
+  const { config, paths, log } = crew;
+  const repo = config.repo.path;
+
+  const executed = new Set<string>();
+  /** Wraps a step's work: logs it to the effects ledger before and after, so a repeat would be visible. */
+  const effect =
+    <A extends { job: Job }, R>(step: WorkStep, work: (args: A) => Promise<R>) =>
+    async (input: JsonObject): Promise<JsonValue> => {
+      const args = input as unknown as A;
+      const started = Date.now();
+      recordEffect(paths.effects, { at: new Date().toISOString(), pid: process.pid, runId: args.job.runId, step, phase: "start" });
+      executed.add(`${args.job.runId}|${step}`);
+      const result = await work(args);
+      recordEffect(paths.effects, { at: new Date().toISOString(), pid: process.pid, runId: args.job.runId, step, phase: "finish", ms: Date.now() - started });
+      await crew.hooks?.afterToolWork?.(step, args.job.runId);
+      return result as unknown as JsonValue;
+    };
+
+  const briefTool = tool({
+    name: "nightshift_brief",
+    description: "Dispatcher: write Tirion's brief for one SonarQube issue.",
+    inputSchema: { job: "object" },
+    annotations: { idempotent: true },
+    execute: effect("brief", async ({ job }: { job: Job }): Promise<BriefOut> => {
+      const rule = (await crew.sonar.rule(job.issue.rule).catch(() => null)) ?? { name: job.issue.rule, description: "" };
+      const brief = renderBrief(job, rule, await codeAround(crew, job), config);
+      const file = paths.brief(job.issue.key, job.attempt);
+      writeJsonAtomic(`${file}.json`, { ruleName: rule.name });
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, brief);
+      log.line("Dispatcher", `Briefed Tirion on ${label(job.issue)}${job.repairOf.length ? ` (repair attempt ${job.attempt}: ${job.repairOf.length} new issue${job.repairOf.length === 1 ? "" : "s"} to fix too)` : ""}.`, "brief", {
+        runId: job.runId,
+      });
+      return { file, chars: brief.length, ruleName: rule.name };
+    }),
+  });
+
+  const fixTool = tool({
+    name: "nightshift_fix",
+    description: "Fixer: reset the worktree and have Tirion fix the issue.",
+    inputSchema: { job: "object", brief: "object" },
+    annotations: { idempotent: true },
+    execute: effect("fix", async ({ job, brief }: { job: Job; brief: BriefOut }): Promise<FixOut> => {
+      await prepareWorktree(repo, job.worktree, job.branch, job.startSha);
+      if (config.checks.setup) {
+        const marker = `${paths.nightDir}/setup/${job.issue.key.replace(/[^\w.-]/g, "_")}.json`;
+        if (!existsSync(marker)) {
+          const setup = await runCommand(job.worktree, config.checks.setup, config.checks.timeoutSeconds, crew.env);
+          writeJsonAtomic(marker, { passed: setup.passed, summary: setup.summary });
+          if (!setup.passed) log.line("Fixer", `Setup (${config.checks.setup.join(" ")}) failed in the worktree: ${setup.summary}.`, "setup-failed");
+        }
+      }
+      log.line("Fixer", `Tirion is on ${label(job.issue)} (time limit ${formatDuration(config.tirion.timeoutSeconds * 1000)}).`, "fix-started", { runId: job.runId });
+      const run = await runTirion({
+        command: config.tirion.command,
+        baseArgs: config.tirion.args,
+        worktree: job.worktree,
+        brief: readFileSync(brief.file, "utf8"),
+        access: config.tirion.access,
+        timeoutSeconds: config.tirion.timeoutSeconds,
+        answerFile: paths.answer(job.issue.key, job.attempt),
+        passEnv: config.tirion.passEnv,
+        env: crew.tirionEnv,
+        retryDelayMs: config.simulated ? 200 : 30_000,
+      });
+      writeJsonAtomic(paths.evidence(job.issue.key, job.attempt), run);
+      const seconds = Math.round(run.durationMs / 1000);
+      log.line(
+        "Fixer",
+        `Tirion ${run.status === "completed" ? "finished" : `stopped: ${run.status}`} after ${formatDuration(run.durationMs)} (exit ${run.exitCode ?? "none"}${run.outcome ? `, ${run.outcome}` : ""}).`,
+        "fix-finished",
+        { runId: job.runId, status: run.status },
+      );
+      return { status: run.status, exitCode: run.exitCode, outcome: run.outcome, seconds, note: run.finalText.slice(0, 600), sessionId: run.sessionId, commandLine: run.commandLine };
+    }),
+  });
+
+  const inspectTool = tool({
+    name: "nightshift_inspect",
+    description: "Inspector: check the change's scope and run the tests.",
+    inputSchema: { job: "object", brief: "object", fix: "object" },
+    annotations: { idempotent: true },
+    execute: effect("inspect", async ({ job, brief, fix }: { job: Job; brief: BriefOut; fix: FixOut }): Promise<InspectOut> => {
+      let accepted: boolean;
+      let infra = false;
+      let reasons: string[];
+      let files: { path: string; added: number; removed: number }[];
+      let linesChanged: number;
+      let tests: TestRun | null = null;
+      if (fix.status !== "completed") {
+        infra = INFRA.includes(fix.status);
+        const changes = await changesSince(job.worktree, job.baseSha);
+        files = changes.map(({ path, added, removed }) => ({ path, added, removed }));
+        linesChanged = changes.reduce((sum, c) => sum + c.added + c.removed, 0);
+        accepted = false;
+        reasons = [infra ? `Tirion could not run (${fix.status})` : `Tirion did not finish (${fix.status}${fix.outcome ? `, ${fix.outcome}` : ""})`];
+      } else {
+        const verdict = await inspect({ worktree: job.worktree, sinceSha: job.baseSha, issuePath: job.issue.path, config, env: crew.env });
+        accepted = verdict.accepted;
+        reasons = [...verdict.reasons];
+        files = verdict.files.map(({ path, added, removed }) => ({ path, added, removed }));
+        linesChanged = verdict.linesChanged;
+        tests = verdict.tests;
+      }
+      log.line(
+        "Inspector",
+        accepted
+          ? `Accepted: ${files.map((f) => f.path).join(", ")} (${plural(linesChanged, "line")} changed), tests ${tests?.summary ?? "?"}.`
+          : `Rejected: ${reasons.join("; ")}.`,
+        accepted ? "accepted" : "rejected",
+        { runId: job.runId },
+      );
+      const facts: PrFacts = {
+        kind: "pr",
+        simulated: config.simulated,
+        issue: { ...job.issue, ruleName: brief.ruleName },
+        attempt: job.attempt,
+        repairOf: job.repairOf,
+        tirion: { status: fix.status, outcome: fix.outcome, seconds: fix.seconds, note: fix.note.slice(0, 300) },
+        change: { files, lines: linesChanged },
+        inspection: {
+          accepted,
+          reasons,
+          testCommand: config.checks.test.join(" "),
+          testsBefore: crew.baseTests.passed ? "passed" : "failing",
+          testsAfter: tests ? (tests.passed ? "passed" : "failing") : "not run",
+        },
+      };
+      return { accepted, infra, reasons, files, linesChanged, tests, message: factsMessage(facts) };
+    }),
+  });
+
+  const commitTool = tool({
+    name: "nightshift_commit",
+    description: "Courier: commit an accepted change once.",
+    inputSchema: { job: "object", inspect: "object" },
+    annotations: { idempotent: true },
+    execute: effect("commit", async ({ job, inspect: verdict }: { job: Job; inspect: InspectOut }): Promise<CommitOut> => {
+      if (!verdict.accepted) return { committed: false, sha: null };
+      const result = await commitOnce(
+        job.worktree,
+        `${prTitle(job.issue)}\n\nSonarQube issue ${job.issue.key} (${job.issue.rule}) at ${job.issue.path}${job.issue.line ? `:${job.issue.line}` : ""}.`,
+        {
+          "Night-Shift-Issue": job.issue.key,
+          "Night-Shift-Rule": job.issue.rule,
+          "Night-Shift-Night": job.night,
+          "Night-Shift-Run": job.runId,
+          "Fixed-By": "Tirion (Night Shift Fixer)",
+          "Checked-By": "Night Shift Inspector (scope and tests)",
+        },
+        { name: config.repo.authorName, email: config.repo.authorEmail },
+      );
+      log.line("Courier", result.created ? `Committed ${result.sha.slice(0, 7)} on ${job.branch}.` : `Commit ${result.sha.slice(0, 7)} was made before the restart; using it.`, "committed", {
+        runId: job.runId,
+      });
+      return { committed: true, sha: result.sha };
+    }),
+  });
+
+  const publishTool = tool({
+    name: "nightshift_publish",
+    description: "Courier: push the branch and open or update a draft pull request.",
+    inputSchema: { job: "object", commit: "object", inspect: "object", explanation: "string" },
+    annotations: { idempotent: true },
+    execute: effect("publish", async ({ job, commit, explanation }: { job: Job; commit: CommitOut; inspect: InspectOut; explanation: string }): Promise<PublishOut> => {
+      if (!commit.committed || !commit.sha) return { published: false, pr: null, error: null };
+      if (config.publish.mode === "local" || !crew.github) {
+        log.line("Courier", `Kept the fix on local branch ${job.branch} (publish mode local).`, "published", { runId: job.runId });
+        return { published: true, pr: { branch: job.branch, local: true, number: null, url: null, nodeId: null, headSha: commit.sha }, error: null };
+      }
+      try {
+        await pushBranch(job.worktree, config.repo.remote, job.branch, crew.gitEnv);
+        const existing = await crew.github.findByHead(job.branch);
+        if (existing?.state === "closed") {
+          return { published: false, pr: null, error: `PR #${existing.number} for ${job.branch} was closed by a person; the crew does not reopen it` };
+        }
+        const draftReceipt = renderPrBody(receiptInput(job, { explanation, commitSha: commit.sha }), relative(config.repo.path, paths.receipt(job.issue.key, job.attempt)));
+        let pr: PullRequestInfo;
+        if (existing) {
+          await crew.github.updateBody(existing.number, draftReceipt);
+          pr = existing;
+          log.line("Courier", `Pushed ${commit.sha.slice(0, 7)} to PR #${pr.number}.`, "published", { runId: job.runId, pr: pr.number });
+        } else {
+          pr = await crew.github.create({ title: prTitle(job.issue), body: draftReceipt, head: job.branch, base: config.repo.baseBranch, draft: config.publish.draft });
+          await crew.github.addLabels(pr.number, config.publish.labels).catch((error: unknown) => log.line("Courier", `Could not label PR #${pr.number}: ${errorMessage(error)}`, "warning"));
+          log.line("Courier", `Opened ${config.publish.draft ? "draft " : ""}PR #${pr.number} for ${label(job.issue)}.`, "published", { runId: job.runId, pr: pr.number });
+        }
+        return { published: true, pr: toPrRef(pr, job.branch, commit.sha), error: null };
+      } catch (error) {
+        log.line("Courier", `Could not publish ${job.branch}: ${errorMessage(error)}`, "publish-failed", { runId: job.runId });
+        return { published: false, pr: null, error: errorMessage(error) };
+      }
+    }),
+  });
+
+  const gateTool = tool({
+    name: "nightshift_gate",
+    description: "Inspector: wait for SonarQube's quality gate on the published change.",
+    inputSchema: { job: "object", publish: "object" },
+    annotations: { idempotent: true, readOnly: true },
+    execute: effect("gate", async ({ job, publish }: { job: Job; publish: PublishOut }): Promise<GateOut> => {
+      const checkedAt = () => new Date().toISOString();
+      if (!publish.published || !publish.pr) return { state: "NONE", detail: "Nothing was published, so there is nothing for SonarQube to judge.", conditions: [], checkedAt: checkedAt(), newIssues: [] };
+      const pr = publish.pr;
+      if (pr.local && !config.simulated) {
+        return { state: "PENDING", detail: "Publish mode local: SonarQube never analyzes a local branch. Push it and open a PR for a verdict.", conditions: [], checkedAt: checkedAt(), newIssues: [] };
+      }
+      const target: AnalysisTarget = pr.local ? { kind: "branch", name: pr.branch } : { kind: "pullRequest", id: String(pr.number) };
+      const what = pr.local ? `branch ${pr.branch}` : `PR #${pr.number}`;
+      log.line("Inspector", `Waiting for SonarQube's quality gate on ${what} (up to ${config.publish.gateTimeoutMinutes} min).`, "gate-wait", { runId: job.runId });
+      const deadline = Date.now() + config.publish.gateTimeoutMinutes * 60_000;
+      let result: GateResult;
+      for (;;) {
+        try {
+          result = await crew.sonar.gate(target, pr.headSha);
+        } catch (error) {
+          result = { state: "PENDING", analyzedSha: null, analyzedAt: null, conditions: [], detail: `SonarQube could not be asked: ${errorMessage(error)}` };
+        }
+        if (result.state !== "PENDING" || Date.now() >= deadline) break;
+        await sleep(config.publish.gatePollSeconds * 1_000);
+      }
+      let newIssues: FoundIssue[] = [];
+      if (result.state === "ERROR") {
+        newIssues = (await crew.sonar.openIssues(target, { newCodeOnly: true }).catch(() => [])).map((i) => ({ rule: i.rule, path: i.path, line: i.line, message: i.message }));
+      }
+      log.line(
+        "Inspector",
+        result.state === "PENDING" ? `SonarQube has not judged ${what} yet: ${result.detail}` : `SonarQube's quality gate on ${what}: ${result.state}. ${result.detail}`,
+        `gate-${result.state.toLowerCase()}`,
+        { runId: job.runId, newIssues: newIssues.length },
+      );
+      return { state: result.state, detail: result.detail, conditions: result.conditions, checkedAt: checkedAt(), newIssues };
+    }),
+  });
+
+  const receiptInput = (
+    job: Job,
+    parts: Partial<{ brief: BriefOut; fix: FixOut; inspect: InspectOut; explanation: string; commitSha: string | null; pr: PrRef | null; gate: GateOut; verdict: Verdict; summary: string; diff: string }>,
+  ): ReceiptInput => {
+    const ruleName = parts.brief?.ruleName ?? readJson<{ ruleName: string }>(`${paths.brief(job.issue.key, job.attempt)}.json`)?.ruleName ?? job.issue.rule;
+    const evidence = readJson<{ status: string; exitCode: number | null; outcome: string | null; durationMs: number; sessionId: string | null; finalText: string; commandLine: string[] }>(
+      paths.evidence(job.issue.key, job.attempt),
+    );
+    const fixIn = parts.fix ?? {
+      status: (evidence?.status ?? "completed") as TirionStatus,
+      exitCode: evidence?.exitCode ?? null,
+      outcome: evidence?.outcome ?? null,
+      seconds: Math.round((evidence?.durationMs ?? 0) / 1000),
+      note: evidence?.finalText ?? "",
+      sessionId: evidence?.sessionId ?? null,
+      commandLine: evidence?.commandLine ?? [],
+    };
+    const answer = paths.answer(job.issue.key, job.attempt);
+    const fix = {
+      ...fixIn,
+      commandLine: fixIn.commandLine.map((arg, i) =>
+        i === 0 ? arg.split("/").pop() ?? arg : arg === job.worktree ? "<worktree>" : arg === answer ? "<answer-file>" : arg.startsWith("/") ? `<${arg.split("/").pop()}>` : arg,
+      ),
+    };
+    return {
+      night: job.night,
+      simulated: config.simulated,
+      issue: job.issue,
+      issueUrl: crew.sonar.issueUrl(job.issue.key),
+      ruleName,
+      attempt: job.attempt,
+      repairOf: job.repairOf,
+      branch: job.branch,
+      baseSha: job.baseSha,
+      tirion: fix,
+      inspection: {
+        accepted: parts.inspect?.accepted ?? true,
+        reasons: parts.inspect?.reasons ?? [],
+        files: parts.inspect?.files ?? [],
+        linesChanged: parts.inspect?.linesChanged ?? 0,
+        testsBefore: crew.baseTests,
+        testsAfter: parts.inspect?.tests ?? null,
+        limits: { files: config.guard.maxChangedFiles, lines: config.guard.maxChangedLines },
+      },
+      explanation: parts.explanation ?? "",
+      scribeModel: crew.scribe.label,
+      commitSha: parts.commitSha ?? null,
+      pr: parts.pr ?? null,
+      gate: parts.gate ?? null,
+      newIssues: parts.gate?.newIssues ?? [],
+      verdict: parts.verdict ?? "awaiting-gate",
+      summary: parts.summary ?? "",
+      diff: parts.diff ?? "",
+    };
+  };
+
+  const recordTool = tool({
+    name: "nightshift_record",
+    description: "Dispatcher: write the receipt, update trust, and settle the pull request.",
+    inputSchema: { job: "object", brief: "object", fix: "object", inspect: "object", explanation: "string", commit: "object", publish: "object", gate: "object" },
+    annotations: { idempotent: true },
+    execute: effect(
+      "record",
+      async (args: { job: Job; brief: BriefOut; fix: FixOut; inspect: InspectOut; explanation: string; commit: CommitOut; publish: PublishOut; gate: GateOut }): Promise<AttemptOutcome> => {
+        const { job, inspect: verdictIn, publish, gate } = args;
+        const verdict = verdictOf(verdictIn, publish, gate);
+        const summary = summaryOf(verdict, verdictIn, publish, gate);
+        const diff = existsSync(job.worktree) ? await diffSince(job.worktree, job.baseSha).catch(() => "") : "";
+        const receipt = receiptInput(job, { ...args, commitSha: args.commit.sha, pr: publish.pr, verdict, summary, diff });
+        const receiptFile = paths.receipt(job.issue.key, job.attempt);
+        mkdirSync(dirname(receiptFile), { recursive: true });
+        writeFileSync(receiptFile, renderReceipt(receipt));
+        const receiptPath = relative(config.repo.path, receiptFile);
+
+        if (crew.github && publish.pr && !publish.pr.local && publish.pr.number !== null) {
+          const number = publish.pr.number;
+          try {
+            await crew.github.updateBody(number, renderPrBody(receipt, receiptPath));
+            if (verdict === "shipped") {
+              const current = await crew.github.get(number);
+              if (current.draft && current.nodeId) {
+                await crew.github.markReady(current.nodeId);
+                log.line("Courier", `PR #${number} passed the gate; marked it ready for review.`, "ready");
+              }
+              if (config.publish.autoMerge && current.nodeId) {
+                await crew.github.enableAutoMerge(current.nodeId);
+                log.line("Courier", `Turned on auto-merge for PR #${number}; GitHub merges it only when every required check passes.`, "auto-merge");
+              }
+            }
+          } catch (error) {
+            log.line("Courier", `Could not update PR #${number}: ${errorMessage(error)}`, "warning");
+          }
+        }
+
+        const judged = verdict === "shipped" ? "success" : verdict === "rejected" || verdict === "gate-failed" ? "failure" : null;
+        if (judged) {
+          await crew.trust.record({ rule: job.issue.rule, verdict: judged, issueKey: job.issue.key, night: job.night, attempt: job.attempt, source: "attempt", reason: summary });
+        }
+        const outcome: AttemptOutcome = {
+          issueKey: job.issue.key,
+          attempt: job.attempt,
+          runId: job.runId,
+          verdict,
+          summary,
+          reasons: verdictIn.reasons,
+          files: verdictIn.files,
+          tirion: { status: args.fix.status, outcome: args.fix.outcome, seconds: args.fix.seconds },
+          tests: { before: crew.baseTests.summary, after: verdictIn.tests?.summary ?? "not run" },
+          commitSha: args.commit.sha,
+          pr: publish.pr,
+          gate: publish.published ? { state: gate.state, detail: gate.detail, conditions: gate.conditions, checkedAt: gate.checkedAt } : null,
+          newIssues: gate.newIssues,
+          receipt: receiptPath,
+          explanation: args.explanation,
+          finishedAt: new Date().toISOString(),
+        };
+        writeJsonAtomic(paths.result(job.issue.key, job.attempt), outcome);
+        log.line("Dispatcher", `${label(job.issue)}: ${verdict}. ${summary}`, `verdict-${verdict}`, { runId: job.runId, verdict });
+        return outcome;
+      },
+    ),
+  });
+
+  const tools = new ToolRegistry();
+  for (const t of [briefTool, fixTool, inspectTool, commitTool, publishTool, gateTool, recordTool]) tools.register(t);
+  const runtime = new OmegaRuntime({ tools, providers: new ProviderRegistry().register(crew.scribe.provider) });
+  const scribe = { id: "scribe", name: "Scribe", instructions: SCRIBE_INSTRUCTIONS, model: crew.scribe.provider.id, tools: [] };
+  const { workflow } = defineWorkflow({
+    id: "night-shift-fix-issue",
+    name: "Night Shift: fix one SonarQube issue",
+    steps: [
+      inputStep(),
+      toolStep("brief", "nightshift_brief", { arguments: { job: "{{input}}" } }),
+      toolStep("fix", "nightshift_fix", { arguments: { job: "{{input}}", brief: "{{nodes.brief.content}}" } }),
+      toolStep("inspect", "nightshift_inspect", { arguments: { job: "{{input}}", brief: "{{nodes.brief.content}}", fix: "{{nodes.fix.content}}" } }),
+      agentStep("explain", scribe, { input: "{{nodes.inspect.content.message}}" }),
+      toolStep("commit", "nightshift_commit", { arguments: { job: "{{input}}", inspect: "{{nodes.inspect.content}}" } }),
+      toolStep("publish", "nightshift_publish", {
+        arguments: { job: "{{input}}", commit: "{{nodes.commit.content}}", inspect: "{{nodes.inspect.content}}", explanation: "{{nodes.explain.content}}" },
+      }),
+      toolStep("gate", "nightshift_gate", { arguments: { job: "{{input}}", publish: "{{nodes.publish.content}}" } }),
+      toolStep("record", "nightshift_record", {
+        arguments: {
+          job: "{{input}}",
+          brief: "{{nodes.brief.content}}",
+          fix: "{{nodes.fix.content}}",
+          inspect: "{{nodes.inspect.content}}",
+          explanation: "{{nodes.explain.content}}",
+          commit: "{{nodes.commit.content}}",
+          publish: "{{nodes.publish.content}}",
+          gate: "{{nodes.gate.content}}",
+        },
+      }),
+      outputStep("final", { inputFrom: "nodes.record.content" }),
+    ],
+  });
+  return { workflow, runtime, scribe, executed };
+}
+
+export interface AttemptRun {
+  readonly outcome: AttemptOutcome;
+  /** `fresh`, `resumed` from a checkpoint, or `done` when a result was already on disk. */
+  readonly how: "fresh" | "resumed" | "done";
+  readonly replayed: readonly WorkStep[];
+}
+
+interface CheckpointLike {
+  readonly phase: string;
+  readonly completedNodeIds?: readonly string[];
+  readonly state?: { readonly input?: unknown };
+}
+
+/**
+ * Runs one attempt through Omega, or picks it up where the last crew left it: a result on disk means it is done, a
+ * checkpoint means resume, and Omega's journal replays any tool call that finished but was not checkpointed.
+ */
+export async function runAttempt(crew: Crew, job: Job): Promise<AttemptRun> {
+  const { paths, log } = crew;
+  const resultFile = paths.result(job.issue.key, job.attempt);
+  const done = readJson<AttemptOutcome>(resultFile);
+  if (done) return { outcome: done, how: "done", replayed: [] };
+
+  const { workflow, runtime, scribe, executed } = buildFixWorkflow(crew);
+  const replayed: WorkStep[] = [];
+  const checkpointFile = paths.checkpoint(job.issue.key, job.attempt);
+  const onEvent = (event: { kind: string; nodeId?: string; checkpoint?: unknown; error?: string }) => {
+    if (event.kind === "workflow.checkpointed" && event.checkpoint) writeJsonAtomic(checkpointFile, event.checkpoint);
+    const step = event.nodeId as WorkStep | undefined;
+    if (!step || !(WORK_STEPS as readonly string[]).includes(step)) return;
+    if (step === "explain") {
+      if (event.kind === "workflow.step.started") recordEffect(paths.effects, { at: new Date().toISOString(), pid: process.pid, runId: job.runId, step, phase: "start" });
+      if (event.kind === "workflow.step.finished") {
+        recordEffect(paths.effects, { at: new Date().toISOString(), pid: process.pid, runId: job.runId, step, phase: "finish" });
+        log.line("Scribe", `Wrote the explanation (${crew.scribe.label}).`, "explained", { runId: job.runId });
+      }
+      return;
+    }
+    if (event.kind === "workflow.step.finished" && !executed.has(`${job.runId}|${step}`)) {
+      replayed.push(step);
+      log.line(ACTOR[step], `Step ${WORK_STEPS.indexOf(step) + 1}/8 (${step}) had finished before the restart; Omega's journal replayed its result instead of running it again.`, "replayed", {
+        runId: job.runId,
+        step,
+      });
+    }
+    if (event.kind === "workflow.step.failed") log.line(ACTOR[step], `Step ${step} failed: ${event.error ?? "unknown error"}`, "step-failed", { runId: job.runId });
+  };
+  const journal = { store: new FileOmegaDurableTaskJournalStore(paths.journal), runId: job.runId };
+  const runner = new AgentWorkflowRunner({ runtime, agents: [scribe as never], journal, onEvent: onEvent as never });
+  const checkpoint = readJson<CheckpointLike>(checkpointFile);
+
+  let how: AttemptRun["how"] = "fresh";
+  let result;
+  if (checkpoint && checkpoint.phase !== "finished" && checkpoint.phase !== "failed") {
+    const completed = (checkpoint.completedNodeIds ?? []).filter((id): id is WorkStep => (WORK_STEPS as readonly string[]).includes(id));
+    const next = WORK_STEPS.find((s) => !completed.includes(s)) ?? "record";
+    log.line(
+      "Watchman",
+      `Picking ${label(job.issue)} (attempt ${job.attempt}) up again at step ${WORK_STEPS.indexOf(next) + 1}/8 (${next}); ${completed.length ? `already done: ${completed.join(", ")}` : "nothing was checkpointed yet"}.`,
+      "resumed",
+      { runId: job.runId, completed, next },
+    );
+    how = "resumed";
+    try {
+      result = await runner.resume(workflow, { input: job as never }, { checkpoint: checkpoint as never });
+    } catch (error) {
+      log.line("Watchman", `Omega refused to resume from the checkpoint (${errorMessage(error)}); starting the attempt over. The journal still keeps finished tool calls from running twice.`, "resume-refused");
+      result = await runner.run(workflow, { input: job as never });
+    }
+  } else {
+    result = await runner.run(workflow, { input: job as never });
+  }
+  const outcome = readJson<AttemptOutcome>(resultFile);
+  if (result.status !== "succeeded" || !outcome) {
+    throw new Error(`The fix workflow for ${job.issue.key} ended ${result.status}${result.statusReason ? `: ${result.statusReason}` : ""}.`);
+  }
+  return { outcome, how, replayed };
+}

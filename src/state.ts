@@ -1,0 +1,306 @@
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { NightShiftConfig } from "./config.ts";
+import { safeName } from "./git.ts";
+import type { TestRun } from "./inspector.ts";
+import type { GateCondition, GateState, SonarIssue } from "./sonar.ts";
+import { readJson, readJsonLines, writeJsonAtomic } from "./util.ts";
+
+export type Phase = "planning" | "working" | "patrol" | "reporting" | "done";
+
+export type ItemStatus =
+  | "queued"
+  | "working"
+  | "awaiting-gate"
+  | "shipped"
+  | "rejected"
+  | "gate-failed"
+  | "error"
+  | "not-started"
+  | "merged"
+  | "confirmed"
+  | "closed";
+
+export interface PrRef {
+  readonly branch: string;
+  readonly local: boolean;
+  readonly number: number | null;
+  readonly url: string | null;
+  readonly nodeId: string | null;
+  readonly headSha: string;
+}
+
+export interface GateSummary {
+  readonly state: GateState;
+  readonly detail: string;
+  readonly conditions: readonly GateCondition[];
+  readonly checkedAt: string;
+}
+
+export interface FoundIssue {
+  readonly rule: string;
+  readonly path: string;
+  readonly line: number | null;
+  readonly message: string;
+}
+
+export type Verdict = "shipped" | "awaiting-gate" | "rejected" | "gate-failed" | "error";
+
+/** What one attempt at one issue came to. The `record` step writes it, so it survives a kill right after. */
+export interface AttemptOutcome {
+  readonly issueKey: string;
+  readonly attempt: number;
+  readonly runId: string;
+  readonly verdict: Verdict;
+  readonly summary: string;
+  readonly reasons: readonly string[];
+  readonly files: readonly { path: string; added: number; removed: number }[];
+  readonly tirion: { readonly status: string; readonly outcome: string | null; readonly seconds: number };
+  readonly tests: { readonly before: string; readonly after: string };
+  readonly commitSha: string | null;
+  readonly pr: PrRef | null;
+  readonly gate: GateSummary | null;
+  readonly newIssues: readonly FoundIssue[];
+  readonly receipt: string;
+  readonly explanation: string;
+  readonly finishedAt: string;
+}
+
+export interface AttemptRecord {
+  readonly n: number;
+  readonly runId: string;
+  readonly startedAt: string;
+  readonly finishedAt: string | null;
+  readonly outcome: AttemptOutcome | null;
+  /** How many times this attempt was picked up again after the crew went down. */
+  readonly resumes: number;
+}
+
+export interface NightItem {
+  readonly key: string;
+  readonly issue: SonarIssue;
+  readonly risk: number;
+  readonly trust: number;
+  readonly branch: string;
+  status: ItemStatus;
+  attempts: AttemptRecord[];
+  pr: PrRef | null;
+  gate: GateSummary | null;
+  note: string;
+  updatedAt: string;
+}
+
+export interface SkippedRecord {
+  readonly key: string;
+  readonly rule: string;
+  readonly path: string;
+  readonly line: number | null;
+  readonly severity: string;
+  readonly code: string;
+  readonly reason: string;
+}
+
+export interface ProcessRecord {
+  readonly pid: number;
+  readonly startedAt: string;
+  endedAt: string | null;
+  how: string | null;
+}
+
+export interface NightState {
+  readonly version: 1;
+  readonly id: string;
+  readonly startedAt: string;
+  readonly endAt: string;
+  phase: Phase;
+  readonly simulated: boolean;
+  readonly settings: {
+    readonly projectKey: string;
+    readonly sonarUrl: string;
+    readonly baseBranch: string;
+    readonly publishMode: string;
+    readonly github: string | null;
+    readonly model: string;
+    readonly tirion: string;
+    readonly riskPoints: number;
+    readonly maxFixes: number;
+    readonly maxAttempts: number;
+    readonly testCommand: string;
+  };
+  base: { readonly ref: string; readonly sha: string; readonly tests: TestRun } | null;
+  plan: { readonly considered: number; readonly budget: { total: number; used: number }; readonly skipped: readonly SkippedRecord[] } | null;
+  items: NightItem[];
+  processes: ProcessRecord[];
+  notes: string[];
+  patrols: number;
+  lastPatrolAt: string | null;
+  delivered: { slack: string; discord: string } | null;
+  finishedAt: string | null;
+}
+
+export function nightPaths(config: Pick<NightShiftConfig, "stateDir" | "runsDir">, nightId: string) {
+  const nightDir = join(config.stateDir, "nights", nightId);
+  const runDir = join(config.runsDir, nightId);
+  const attemptFile = (folder: string, ext: string) => (key: string, n: number) => join(nightDir, folder, `${safeName(key)}-a${n}${ext}`);
+  return {
+    nightDir,
+    runDir,
+    state: join(nightDir, "state.json"),
+    journal: join(nightDir, "journal.json"),
+    checkpoint: attemptFile("checkpoints", ".json"),
+    result: attemptFile("results", ".json"),
+    brief: attemptFile("briefs", ".md"),
+    answer: attemptFile("answers", ".txt"),
+    evidence: attemptFile("evidence", ".json"),
+    worktree: (key: string) => join(config.stateDir, "worktrees", nightId, safeName(key)),
+    baseWorktree: join(config.stateDir, "worktrees", nightId, "_base"),
+    humanLog: join(runDir, "night-shift.log"),
+    events: join(runDir, "events.jsonl"),
+    effects: join(runDir, "effects.jsonl"),
+    drills: join(runDir, "drills.jsonl"),
+    receipt: (key: string, n: number) => join(runDir, "receipts", `${safeName(key)}-a${n}.md`),
+    reportMd: join(runDir, "morning-report.md"),
+    reportHtml: join(runDir, "morning-report.html"),
+  };
+}
+
+export type NightPaths = ReturnType<typeof nightPaths>;
+
+export const statePaths = (config: Pick<NightShiftConfig, "stateDir">) => ({
+  current: join(config.stateDir, "current-night"),
+  lock: join(config.stateDir, "crew.lock"),
+  trust: join(config.stateDir, "trust-memory.json"),
+});
+
+export function loadNight(path: string): NightState | undefined {
+  return readJson<NightState>(path);
+}
+
+export function saveNight(path: string, state: NightState): void {
+  writeJsonAtomic(path, state);
+}
+
+export function currentNightId(config: Pick<NightShiftConfig, "stateDir">): string | null {
+  const file = statePaths(config).current;
+  if (!existsSync(file)) return null;
+  const id = readFileSync(file, "utf8").trim();
+  return id || null;
+}
+
+export function setCurrentNight(config: Pick<NightShiftConfig, "stateDir">, id: string): void {
+  const file = statePaths(config).current;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(`${file}.tmp`, `${id}\n`);
+  renameSync(`${file}.tmp`, file);
+}
+
+const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+export type LockResult = { readonly ok: true; readonly tookOverFrom: number | null; release(): void } | { readonly ok: false; readonly heldBy: number };
+
+/** One crew at a time. A lock left by a process that is gone, as after a SIGKILL, is taken over. */
+export function acquireLock(path: string): LockResult {
+  mkdirSync(dirname(path), { recursive: true });
+  let tookOverFrom: number | null = null;
+  for (let tries = 0; tries < 3; tries++) {
+    try {
+      const fd = openSync(path, "wx");
+      writeSync(fd, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+      closeSync(fd);
+      return {
+        ok: true,
+        tookOverFrom,
+        release: () => {
+          const held = readJson<{ pid: number }>(path);
+          if (held?.pid === process.pid) rmSync(path, { force: true });
+        },
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      let holder: number | null = null;
+      try {
+        holder = readJson<{ pid: number }>(path)?.pid ?? null;
+      } catch {
+        holder = null;
+      }
+      if (holder !== null && holder !== process.pid && isAlive(holder)) return { ok: false, heldBy: holder };
+      tookOverFrom = holder;
+      rmSync(path, { force: true });
+    }
+  }
+  return { ok: false, heldBy: -1 };
+}
+
+export interface EffectEntry {
+  readonly at: string;
+  readonly pid: number;
+  readonly runId: string;
+  readonly step: string;
+  readonly phase: "start" | "finish";
+  readonly ms?: number;
+}
+
+/** Appends one line to the effects ledger: the evidence for "no finished step was repeated". */
+export function recordEffect(file: string, entry: EffectEntry): void {
+  mkdirSync(dirname(file), { recursive: true });
+  appendFileSync(file, `${JSON.stringify(entry)}\n`);
+}
+
+export interface EffectStats {
+  readonly executions: number;
+  readonly finished: number;
+  /** Steps that finished and then ran again. Crash-safe work keeps this at zero. */
+  readonly finishedRepeated: readonly { runId: string; step: string; times: number }[];
+  /** Steps cut off mid-way by a kill and run again after the restart: honest, expected, and counted. */
+  readonly inFlightReruns: readonly { runId: string; step: string }[];
+}
+
+export function effectStats(entries: readonly EffectEntry[]): EffectStats {
+  const byStep = new Map<string, { runId: string; step: string; starts: number; finishes: number; startsBeforeLastFinish: number }>();
+  for (const entry of entries) {
+    const key = `${entry.runId}\u0000${entry.step}`;
+    const row = byStep.get(key) ?? { runId: entry.runId, step: entry.step, starts: 0, finishes: 0, startsBeforeLastFinish: 0 };
+    if (entry.phase === "start") row.starts++;
+    else row.finishes++;
+    byStep.set(key, row);
+  }
+  const finishedRepeated: { runId: string; step: string; times: number }[] = [];
+  const inFlightReruns: { runId: string; step: string }[] = [];
+  for (const row of byStep.values()) {
+    if (row.finishes > 1) finishedRepeated.push({ runId: row.runId, step: row.step, times: row.finishes });
+    for (let i = 0; i < row.starts - Math.max(row.finishes, 1); i++) inFlightReruns.push({ runId: row.runId, step: row.step });
+  }
+  return {
+    executions: entries.filter((e) => e.phase === "start").length,
+    finished: entries.filter((e) => e.phase === "finish").length,
+    finishedRepeated,
+    inFlightReruns,
+  };
+}
+
+export const readEffects = (file: string): EffectEntry[] => readJsonLines<EffectEntry>(file);
+
+export interface DrillEntry {
+  readonly n: number;
+  readonly at: string;
+  readonly pid: number;
+  readonly signal: string;
+  /** What the crew was doing when the plug was pulled, from the last event it logged. */
+  readonly during: string;
+  readonly restartedAt: string | null;
+  readonly downMs: number | null;
+}
+
+/** The drills ledger: one line when a plug is pulled, another when the crew is back. The latest line per drill wins. */
+export function readDrills(file: string): DrillEntry[] {
+  const byNumber = new Map<number, DrillEntry>();
+  for (const entry of readJsonLines<DrillEntry>(file)) byNumber.set(entry.n, entry);
+  return [...byNumber.values()].sort((a, b) => a.n - b.n);
+}

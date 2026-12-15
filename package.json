@@ -1,0 +1,32 @@
+{
+  "name": "night-shift",
+  "version": "1.0.0",
+  "description": "An Omega agent crew that pays down SonarQube tech debt overnight. Tirion writes every fix, SonarQube judges it, nothing merges on a red gate, and the morning handover tells you the truth.",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "nightshift": "node src/cli.ts",
+    "start": "node src/cli.ts start",
+    "plan": "node src/cli.ts plan",
+    "demo": "node src/cli.ts demo",
+    "demo:plug": "node src/cli.ts demo --pull-the-plug",
+    "doctor": "node src/cli.ts doctor",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-reporter=spec \"test/**/*.test.ts\"",
+    "coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"test/**/*.test.ts\"",
+    "check": "npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "@future-agi/omega-core": "1.2.0",
+    "@future-agi/omega-memory": "1.2.0",
+    "@future-agi/omega-sdk": "1.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "7.0.2"
+  }
+}
