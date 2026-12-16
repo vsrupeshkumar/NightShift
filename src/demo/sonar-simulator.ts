@@ -100,7 +100,11 @@ const DETECTORS: readonly { rule: string; severity: string; message: string; eff
     message: "Extract this nested ternary operation into an independent statement.",
     effort: "5min",
     tags: ["confusing"],
-    matches: (line) => /\?[^:?]*\?[^:]*:/.test(line.replace(/\?\./g, "").replace(/\?\?/g, "")),
+    // A ternary nested in either branch: `a ? (b ? c : d) : e` or `a ? b : c ? d : e`.
+    matches: (line) => {
+      const code = line.replace(/\?\./g, "").replace(/\?\?=?/g, "");
+      return /\?[^:?]*\?[^:]*:/.test(code) || /\?[^:]*:[^?]*\?[^:]*:/.test(code);
+    },
   },
 ];
 
