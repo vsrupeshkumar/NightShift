@@ -19,6 +19,11 @@ export interface SimulatorOptions {
   readonly analysisDelayMs: number;
   /** Branches the simulator analyzes. */
   readonly branchPrefix?: string;
+  /**
+   * Open pull requests, as SonarQube learns of them from the CI scanner: each PR's key and head branch. A pull request
+   * is analyzed with its branch's tip and reports only the issues its changes bring in. Without it there are none.
+   */
+  readonly pullRequests?: () => Iterable<readonly [key: string, branch: string]>;
 }
 
 export interface Simulator {
@@ -194,6 +199,11 @@ export async function startSonarSimulator(options: SimulatorOptions): Promise<Si
   const ready = (entry: Analysis | undefined): entry is Analysis & { issues: Detected[] } =>
     Boolean(entry && entry.issues && Date.now() >= entry.seenAt + options.analysisDelayMs);
 
+  const pullRequestBranch = (key: string): string | undefined => {
+    for (const [k, branch] of options.pullRequests?.() ?? []) if (k === key) return branch;
+    return undefined;
+  };
+
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", "http://simulator");
     const q = url.searchParams;
@@ -210,8 +220,23 @@ export async function startSonarSimulator(options: SimulatorOptions): Promise<Si
         if (!rule) return notFound(res, `Rule '${key}' not found`);
         return send(res, 200, { rule: { key, name: rule.name, htmlDesc: `<p>${rule.description}</p>` } });
       }
-      case "/api/project_pull_requests/list":
-        return send(res, 200, { pullRequests: [] });
+      case "/api/project_pull_requests/list": {
+        await refresh();
+        const pullRequests: Json[] = [];
+        for (const [key, branch] of options.pullRequests?.() ?? []) {
+          const entry = analyses.get(branch);
+          if (!ready(entry)) continue;
+          pullRequests.push({
+            key,
+            branch,
+            base: options.baseBranch,
+            status: { qualityGateStatus: entry.issues.length ? "ERROR" : "OK" },
+            analysisDate: entry.analyzedAt,
+            commit: { sha: entry.sha },
+          });
+        }
+        return send(res, 200, { pullRequests });
+      }
       case "/api/project_branches/list": {
         await refresh();
         const branches: Json[] = [
@@ -231,10 +256,12 @@ export async function startSonarSimulator(options: SimulatorOptions): Promise<Si
         return send(res, 200, { branches });
       }
       case "/api/qualitygates/project_status": {
-        const branch = q.get("branch");
-        if (q.get("pullRequest")) return notFound(res, `Component '${options.projectKey}' of pull request '${q.get("pullRequest")}' not found`);
+        const pr = q.get("pullRequest");
+        const branch = pr ? pullRequestBranch(pr) : q.get("branch");
+        const what = pr ? `pull request '${pr}'` : `branch '${branch}'`;
+        if (pr && !branch) return notFound(res, `Component '${options.projectKey}' of ${what} not found`);
         const issues = branch && branch !== options.baseBranch ? analyses.get(branch) : undefined;
-        if (branch && branch !== options.baseBranch && !ready(issues)) return notFound(res, `Component '${options.projectKey}' of branch '${branch}' not found`);
+        if (branch && branch !== options.baseBranch && !ready(issues)) return notFound(res, `Component '${options.projectKey}' of ${what} not found`);
         const count = issues?.issues?.length ?? 0;
         return send(res, 200, {
           projectStatus: {
@@ -249,7 +276,11 @@ export async function startSonarSimulator(options: SimulatorOptions): Promise<Si
           const keys = new Set((q.get("issues") ?? "").split(","));
           issues = fixture.filter((issue) => keys.has(String(issue.key)));
         } else if (q.get("pullRequest")) {
-          issues = [];
+          await refresh();
+          const pr = q.get("pullRequest") ?? "";
+          const entry = analyses.get(pullRequestBranch(pr) ?? "");
+          if (!ready(entry)) return notFound(res, `Component '${options.projectKey}' of pull request '${pr}' not found`);
+          issues = [...entry.issues];
         } else if (q.get("branch") && q.get("branch") !== options.baseBranch) {
           await refresh();
           const entry = analyses.get(q.get("branch") ?? "");

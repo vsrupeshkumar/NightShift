@@ -12,6 +12,8 @@ export interface NightShiftConfig {
     readonly remote: string;
     /** `owner/name` on GitHub; required for publish mode `github`. */
     readonly github: string | null;
+    /** GitHub's REST API. Change it only for GitHub Enterprise Server, e.g. `https://github.example.com/api/v3`. */
+    readonly githubApiUrl: string;
     readonly authorName: string;
     readonly authorEmail: string;
   };
@@ -129,6 +131,7 @@ export function defaultConfig(): NightShiftConfig {
       baseBranch: "main",
       remote: "origin",
       github: null,
+      githubApiUrl: "https://api.github.com",
       authorName: "Night Shift",
       authorEmail: "night-shift@users.noreply.github.com",
     },
@@ -273,6 +276,7 @@ function validate(config: NightShiftConfig): void {
   if (config.repo.github !== null && !/^[\w.-]+\/[\w.-]+$/.test(config.repo.github)) {
     problems.push(`repo.github must look like owner/name (got "${config.repo.github}").`);
   }
+  if (!/^https?:\/\//.test(config.repo.githubApiUrl)) problems.push(`repo.githubApiUrl must be an http(s) URL (got "${config.repo.githubApiUrl}").`);
   if (config.publish.mode !== "github" && config.publish.mode !== "local") {
     problems.push(`publish.mode must be "github" or "local" (got "${String(config.publish.mode)}").`);
   }

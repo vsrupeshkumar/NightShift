@@ -7,7 +7,7 @@ import { currentNightId, effectStats, loadNight, nightPaths, readDrills, readEff
 import { supervise, type DrillPlan } from "../supervisor.ts";
 import { TrustLedger } from "../trust.ts";
 import { formatDuration } from "../util.ts";
-import { startSonarSimulator, type Simulator } from "./sonar-simulator.ts";
+import { startSonarSimulator, type Simulator, type SimulatorOptions } from "./sonar-simulator.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const EXAMPLE = resolve(HERE, "..", "..", "examples", "patient");
@@ -51,7 +51,10 @@ export function demoEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * Builds a throwaway world for one demo night: a git repo made from examples/patient, a SonarQube simulator serving its
  * issues, a config that points the crew at both, and a trust ledger whose history benches one rule.
  */
-export async function prepareDemo(options: Omit<DemoOptions, "pullThePlug" | "quiet">): Promise<PreparedDemo> {
+export async function prepareDemo(
+  options: Omit<DemoOptions, "pullThePlug" | "quiet">,
+  simulator: Pick<SimulatorOptions, "pullRequests"> = {},
+): Promise<PreparedDemo> {
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
   const root = resolve(options.baseDir ?? join(".nightshift", "demo"), stamp);
   const repo = join(root, "repo");
@@ -62,7 +65,8 @@ export async function prepareDemo(options: Omit<DemoOptions, "pullThePlug" | "qu
   await git(repo, ["add", "-A"]);
   await git(repo, [...identity, "commit", "-q", "-m", "The patient: a small shop module with open SonarQube issues"]);
 
-  const simulator = await startSonarSimulator({
+  const sonar = await startSonarSimulator({
+    ...simulator,
     repo,
     projectKey: "patient",
     baseBranch: "main",
@@ -72,7 +76,7 @@ export async function prepareDemo(options: Omit<DemoOptions, "pullThePlug" | "qu
   const configPath = join(root, "nightshift.config.json");
   const file = {
     repo: { path: "repo", baseBranch: "main", remote: "origin", github: null, authorName: "Night Shift (demo)", authorEmail: "night-shift@users.noreply.github.com" },
-    sonar: { url: simulator.url, organization: null, projectKey: "patient", branch: null },
+    sonar: { url: sonar.url, organization: null, projectKey: "patient", branch: null },
     night: { end: "+30m", patrolMinutes: 1, patrolUntilEnd: false },
     budget: { riskPoints: 20, maxFixes: 8, maxAttempts: 2, maxPerFile: 1 },
     tirion: { command: process.execPath, args: [STANDIN, "--delay-ms", String(options.fixDelayMs ?? 1_500)], access: "workspace", timeoutSeconds: 120, passEnv: [], vortex: false },
@@ -102,7 +106,7 @@ export async function prepareDemo(options: Omit<DemoOptions, "pullThePlug" | "qu
       at: `${night}T02:${10 + n}:00.000Z`,
     });
   }
-  return { root, repo, configPath, config, env, simulator };
+  return { root, repo, configPath, config, env, simulator: sonar };
 }
 
 /** Steps whose latest effect line is a start: they were running when the plug was pulled, or are running now. */

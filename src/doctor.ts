@@ -69,7 +69,7 @@ export async function doctor(config: NightShiftConfig, secrets: Secrets, env: No
     add(secrets.githubToken ? "ok" : "fail", "GITHUB_TOKEN", secrets.githubToken ? "set (value not shown)" : "not set; the Courier cannot open pull requests");
     if (config.repo.github && secrets.githubToken) {
       try {
-        const response = await fetch(`https://api.github.com/repos/${config.repo.github}`, {
+        const response = await fetch(`${config.repo.githubApiUrl.replace(/\/+$/, "")}/repos/${config.repo.github}`, {
           headers: { authorization: `Bearer ${secrets.githubToken}`, accept: "application/vnd.github+json", "user-agent": "night-shift" },
           signal: AbortSignal.timeout(20_000),
         });

@@ -164,7 +164,7 @@ async function shift(options: NightOptions, tookOverFrom: number | null, round: 
   const sonar = options.sonar ?? new SonarClient({ url: config.sonar.url, projectKey: config.sonar.projectKey, organization: config.sonar.organization, token: options.secrets.sonarToken });
   const github =
     config.publish.mode === "github" && config.repo.github && options.secrets.githubToken
-      ? new GitHubClient({ repo: config.repo.github, token: options.secrets.githubToken })
+      ? new GitHubClient({ repo: config.repo.github, token: options.secrets.githubToken, apiUrl: config.repo.githubApiUrl })
       : null;
   if (config.publish.mode === "github" && !github) {
     night.notes.push("Publish mode is github but GITHUB_TOKEN or repo.github is missing; fixes stayed on local branches.");
@@ -437,7 +437,7 @@ export async function patrolOnce(night: NightState, deps: PatrolDeps): Promise<v
         const current = await github.get(pr.number);
         if (current.merged) {
           item.status = "merged";
-          changed.push(`PR #${pr.number} was merged by a person`);
+          changed.push(`PR #${pr.number} was merged${config.publish.autoMerge ? " (auto-merge was on, so GitHub may have merged it once its required checks passed)" : " by a person"}`);
         } else if (current.state === "closed") {
           item.status = "closed";
           await trust.record({ rule: item.issue.rule, verdict: "failure", issueKey: item.key, night: night.id, attempt: item.attempts.at(-1)?.n ?? 1, source: "patrol", reason: "a person closed the PR without merging" });
