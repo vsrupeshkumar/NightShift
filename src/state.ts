@@ -152,6 +152,10 @@ export function nightPaths(config: Pick<NightShiftConfig, "stateDir" | "runsDir"
     brief: attemptFile("briefs", ".md"),
     answer: attemptFile("answers", ".txt"),
     evidence: attemptFile("evidence", ".json"),
+    /** One finished step's saved result: a step that already finished hands this back instead of running again. */
+    step: (key: string, n: number, step: string) => join(nightDir, "steps", `${safeName(key)}-a${n}`, `${safeName(step)}.json`),
+    /** Written by a crew process that parked itself at a drill point, so the supervisor knows to pull the plug now. */
+    parked: join(nightDir, "parked.json"),
     worktree: (key: string) => join(config.stateDir, "worktrees", nightId, safeName(key)),
     baseWorktree: join(config.stateDir, "worktrees", nightId, "_base"),
     humanLog: join(runDir, "night-shift.log"),
@@ -238,14 +242,24 @@ export function acquireLock(path: string): LockResult {
   return { ok: false, heldBy: -1 };
 }
 
+/**
+ * One line of the effects ledger. `start`: the step's work began in this process. `finish`: its result was saved, so it
+ * counts as done. `replay`: the step had already finished, and its saved result was handed back instead of running again.
+ */
+export type EffectPhase = "start" | "finish" | "replay";
+
 export interface EffectEntry {
   readonly at: string;
   readonly pid: number;
   readonly runId: string;
   readonly step: string;
-  readonly phase: "start" | "finish";
+  readonly phase: EffectPhase;
   readonly ms?: number;
+  /** For a replay: whose record handed the result back, Omega's journal or the step's own saved result. */
+  readonly by?: ReplaySource;
 }
+
+export type ReplaySource = "journal" | "step-result";
 
 /** Appends one line to the effects ledger: the evidence for "no finished step was repeated". */
 export function recordEffect(file: string, entry: EffectEntry): void {
@@ -254,35 +268,49 @@ export function recordEffect(file: string, entry: EffectEntry): void {
 }
 
 export interface EffectStats {
+  /** Times a step's work began. */
   readonly executions: number;
+  /** Times a step's work finished and its result was saved. */
   readonly finished: number;
-  /** Steps that finished and then ran again. Crash-safe work keeps this at zero. */
+  /** Steps whose work began again after they had finished. Crash-safe work keeps this at zero. */
   readonly finishedRepeated: readonly { runId: string; step: string; times: number }[];
   /** Steps cut off mid-way by a kill and run again after the restart: honest, expected, and counted. */
   readonly inFlightReruns: readonly { runId: string; step: string }[];
+  /** Finished steps whose saved result was handed back after a restart instead of running them again. */
+  readonly replays: readonly { runId: string; step: string; by: ReplaySource }[];
 }
 
+/**
+ * Reads the ledger in order, step by step. Work that starts while an earlier start of the same step never finished was
+ * cut off: a rerun. Work that starts after the step finished (or was replayed) is a finished step repeated.
+ */
 export function effectStats(entries: readonly EffectEntry[]): EffectStats {
-  const byStep = new Map<string, { runId: string; step: string; starts: number; finishes: number; startsBeforeLastFinish: number }>();
+  const steps = new Map<string, { runId: string; step: string; open: boolean; done: boolean; repeats: number }>();
+  const inFlightReruns: { runId: string; step: string }[] = [];
+  const replays: { runId: string; step: string; by: ReplaySource }[] = [];
+  let executions = 0;
+  let finished = 0;
   for (const entry of entries) {
     const key = `${entry.runId}\u0000${entry.step}`;
-    const row = byStep.get(key) ?? { runId: entry.runId, step: entry.step, starts: 0, finishes: 0, startsBeforeLastFinish: 0 };
-    if (entry.phase === "start") row.starts++;
-    else row.finishes++;
-    byStep.set(key, row);
+    const row = steps.get(key) ?? { runId: entry.runId, step: entry.step, open: false, done: false, repeats: 0 };
+    steps.set(key, row);
+    if (entry.phase === "start") {
+      executions++;
+      if (row.done) row.repeats++;
+      else if (row.open) inFlightReruns.push({ runId: row.runId, step: row.step });
+      row.open = true;
+    } else if (entry.phase === "finish") {
+      finished++;
+      row.open = false;
+      row.done = true;
+    } else {
+      replays.push({ runId: row.runId, step: row.step, by: entry.by ?? "journal" });
+      row.open = false;
+      row.done = true;
+    }
   }
-  const finishedRepeated: { runId: string; step: string; times: number }[] = [];
-  const inFlightReruns: { runId: string; step: string }[] = [];
-  for (const row of byStep.values()) {
-    if (row.finishes > 1) finishedRepeated.push({ runId: row.runId, step: row.step, times: row.finishes });
-    for (let i = 0; i < row.starts - Math.max(row.finishes, 1); i++) inFlightReruns.push({ runId: row.runId, step: row.step });
-  }
-  return {
-    executions: entries.filter((e) => e.phase === "start").length,
-    finished: entries.filter((e) => e.phase === "finish").length,
-    finishedRepeated,
-    inFlightReruns,
-  };
+  const finishedRepeated = [...steps.values()].filter((row) => row.repeats > 0).map((row) => ({ runId: row.runId, step: row.step, times: row.repeats + 1 }));
+  return { executions, finished, finishedRepeated, inFlightReruns, replays };
 }
 
 export const readEffects = (file: string): EffectEntry[] => readJsonLines<EffectEntry>(file);

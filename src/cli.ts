@@ -1,0 +1,333 @@
+#!/usr/bin/env node
+/**
+ * Night Shift's command line. Omega's anonymous usage telemetry stays off unless OMEGA_TELEMETRY is set, and that has to
+ * be decided before anything loads Omega, so every module that does is imported lazily below.
+ */
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { ConfigError, loadConfig, type NightShiftConfig, type Secrets } from "./config.ts";
+
+process.env.OMEGA_TELEMETRY ??= "0";
+
+const CLI = fileURLToPath(import.meta.url);
+const EXIT_USAGE = 2;
+
+const HELP = `Night Shift: a crew of AI agents that works through your SonarQube issues overnight.
+Omega runs the crew, Tirion makes each fix, SonarQube's quality gate decides, and a person merges.
+
+Usage: night-shift <command> [options]
+
+Commands
+  start      Start tonight's shift. A supervisor restarts the crew if it dies, and resumes where it stopped.
+  status     Show the current night: phase, items, crew processes, drills and the last log lines.
+  plan       Dry run: show which issues the crew would take tonight, and why it would leave the rest.
+  report     Rebuild a night's morning report from its saved state (never delivers it).
+  demo       Run a whole night in about a minute with no keys: a SonarQube simulator and a scripted Tirion
+             stand-in work on the example project in examples/patient.
+  doctor     Check tools, tokens and access before a real night.
+
+Options
+  --config <file>   Config file (default: nightshift.config.json, or $NIGHTSHIFT_CONFIG)
+  --until <time>    When the night ends: 06:30, or +6h30m from now (start)
+  --drill           Pull the plug on the crew at random times and bring it back (start)
+  --seed <n>        Seed for the drill times, to replay a night's drills (start, demo)
+  --no-supervisor   Run the crew in this process, with no restarts (start)
+  --night <id>      Which night (status, report)
+  --pull-the-plug   Pull the plug on the crew four times mid-night, at chosen moments, and let it recover (demo)
+  --park-at <point> Drill aid for a crew process: stop once at <point>:<step> (work, saved or journaled; brief to
+                    record), such as journaled:commit, so the supervisor pulls the plug at that exact instant
+  --quiet           Do not echo the night's log to the terminal
+  -h, --help        Show this help
+
+Exit codes: 0 done, 1 failed, 2 usage or config error, 3 another crew is already on shift.`;
+
+type Values = {
+  config?: string;
+  until?: string;
+  drill?: boolean;
+  seed?: string;
+  worker?: boolean;
+  night?: string;
+  quiet?: boolean;
+  "no-supervisor"?: boolean;
+  "pull-the-plug"?: boolean;
+  "park-at"?: string;
+  help?: boolean;
+};
+
+function parse(argv: readonly string[]): { command: string | undefined; values: Values; extra: string[] } {
+  const { values, positionals } = parseArgs({
+    args: [...argv],
+    allowPositionals: true,
+    options: {
+      config: { type: "string", short: "c" },
+      until: { type: "string" },
+      drill: { type: "boolean" },
+      seed: { type: "string" },
+      worker: { type: "boolean" },
+      night: { type: "string" },
+      quiet: { type: "boolean", short: "q" },
+      "no-supervisor": { type: "boolean" },
+      "pull-the-plug": { type: "boolean" },
+      "park-at": { type: "string" },
+      help: { type: "boolean", short: "h" },
+    },
+  });
+  const [command, ...extra] = positionals;
+  return { command, values: values as Values, extra };
+}
+
+function load(values: Values): { config: NightShiftConfig; secrets: Secrets; source: string } {
+  return loadConfig({ configPath: values.config });
+}
+
+function parseSeed(raw: string | undefined, fallback: number | null): number {
+  if (raw === undefined) return fallback ?? Math.floor(Math.random() * 2 ** 31);
+  const seed = Number(raw);
+  if (!Number.isInteger(seed)) throw new UsageError(`--seed must be a whole number (got "${raw}").`);
+  return seed;
+}
+
+class UsageError extends Error {
+  override readonly name = "UsageError";
+}
+
+const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+/** One crew process. A stop signal is written into the night's record, so the morning report can tell it from a crash. */
+async function worker(config: NightShiftConfig, secrets: Secrets, values: Values): Promise<number> {
+  const [{ runNight }, state, { NightLog }, { parseParkSpec }] = await Promise.all([import("./night.ts"), import("./state.ts"), import("./log.ts"), import("./park.ts")]);
+  let park;
+  try {
+    park = values["park-at"] === undefined ? undefined : parseParkSpec(values["park-at"]);
+  } catch (error) {
+    throw new UsageError((error as Error).message);
+  }
+  const stop = (signal: NodeJS.Signals) => {
+    try {
+      const id = values.night ?? state.currentNightId(config);
+      if (id) {
+        const paths = state.nightPaths(config, id);
+        const night = state.loadNight(paths.state);
+        const me = night?.processes.find((p) => p.pid === process.pid && p.endedAt === null);
+        if (night && me) {
+          me.endedAt = new Date().toISOString();
+          me.how = `stopped by ${signal}`;
+          state.saveNight(paths.state, night);
+          new NightLog({ humanFile: paths.humanLog, eventsFile: paths.events, echo: !values.quiet }).line(
+            "Watchman",
+            `Asked to stop (${signal}). Everything finished is saved; \`night-shift start\` resumes from here.`,
+            "stopped",
+            { signal },
+          );
+        }
+      }
+    } finally {
+      process.exit(signal === "SIGINT" ? 130 : 143);
+    }
+  };
+  process.once("SIGINT", () => stop("SIGINT"));
+  process.once("SIGTERM", () => stop("SIGTERM"));
+  const result = await runNight({ config, secrets, env: process.env, until: values.until, night: values.night, echo: !values.quiet, park });
+  console.log(result.message);
+  return result.exitCode;
+}
+
+async function start(values: Values): Promise<number> {
+  const { config, secrets } = load(values);
+  if (values.worker || values["no-supervisor"]) return worker(config, secrets, values);
+  const { supervise } = await import("./supervisor.ts");
+  const seed = parseSeed(values.seed, config.drill.seed);
+  if (values.drill) {
+    console.log(
+      `Drills on: up to ${config.drill.maxDrills} pulls of the plug, each ${config.drill.minMinutes}-${config.drill.maxMinutes} min after the crew (re)starts. Seed ${seed}.`,
+    );
+  }
+  const passthrough = [...(values.config ? ["--config", values.config] : []), ...(values.until ? ["--until", values.until] : []), ...(values.quiet ? ["--quiet"] : [])];
+  return supervise({
+    config,
+    env: process.env,
+    drill: Boolean(values.drill),
+    seed,
+    echo: !values.quiet,
+    workerArgv: (night) => [CLI, "start", "--worker", ...passthrough, ...(night ? ["--night", night] : [])],
+  });
+}
+
+async function status(values: Values): Promise<number> {
+  const { config } = load(values);
+  const [state, { formatDuration, clockTime, readJsonLines }] = await Promise.all([import("./state.ts"), import("./util.ts")]);
+  const id = values.night ?? state.currentNightId(config);
+  if (!id) {
+    console.log("No night on record yet. Start one with `night-shift start`, or watch one with `night-shift demo`.");
+    return 0;
+  }
+  const paths = state.nightPaths(config, id);
+  const night = state.loadNight(paths.state);
+  if (!night) {
+    console.log(`Night ${id} has no saved state at ${paths.state}.`);
+    return 1;
+  }
+  const left = Date.parse(night.endAt) - Date.now();
+  const last = night.processes.at(-1);
+  const restarts = Math.max(0, night.processes.length - 1);
+  const drills = state.readDrills(paths.drills);
+  console.log(`Night ${night.id}${night.simulated ? " (SIMULATED)" : ""}: phase ${night.phase}`);
+  console.log(
+    `  On shift ${clockTime(new Date(night.startedAt))} to ${clockTime(new Date(night.endAt))}${night.phase === "done" ? `, finished ${night.finishedAt ? clockTime(new Date(night.finishedAt)) : "?"}` : left > 0 ? ` (${formatDuration(left)} left)` : " (past its end)"}.`,
+  );
+  if (last) {
+    const alive = last.endedAt === null && isAlive(last.pid);
+    console.log(`  Crew processes: ${night.processes.length} (${restarts} restart${restarts === 1 ? "" : "s"}); last pid ${last.pid}, ${alive ? "running" : (last.how ?? "not running")}.`);
+  }
+  if (drills.length) console.log(`  Drills: ${drills.length}; ${drills.map((d) => `#${d.n} during "${d.during.slice(0, 60)}"${d.downMs !== null ? `, down ${formatDuration(d.downMs)}` : ", not back yet"}`).join("; ")}.`);
+  if (night.items.length) {
+    console.log(`  Items:`);
+    for (const item of night.items) {
+      const where = item.pr ? (item.pr.local ? `branch ${item.pr.branch}` : `PR #${item.pr.number}`) : "";
+      console.log(
+        `    ${item.status.padEnd(14)} ${`${item.issue.rule.split(":").pop()} in ${item.issue.path}${item.issue.line ? `:${item.issue.line}` : ""}`.padEnd(40)} ${`attempts ${item.attempts.length}`.padEnd(11)} ${where}`,
+      );
+    }
+  }
+  const events = readJsonLines<{ at: string; actor: string; message: string }>(paths.events).slice(-8);
+  if (events.length) {
+    console.log("  Last log lines:");
+    for (const e of events) console.log(`    ${clockTime(new Date(e.at))}  ${e.actor.padEnd(10)} ${e.message.slice(0, 160)}`);
+  }
+  if (night.phase === "done") console.log(`  Morning report: ${paths.reportMd}`);
+  return 0;
+}
+
+async function planCommand(values: Values): Promise<number> {
+  const { config, secrets } = load(values);
+  const [{ SonarClient }, { TrustLedger }, { plan }, git, state] = await Promise.all([
+    import("./sonar.ts"),
+    import("./trust.ts"),
+    import("./planner.ts"),
+    import("./git.ts"),
+    import("./state.ts"),
+  ]);
+  const sonar = new SonarClient({ url: config.sonar.url, projectKey: config.sonar.projectKey, organization: config.sonar.organization, token: secrets.sonarToken });
+  const auth = git.gitAuthEnv(secrets.githubToken, await git.remoteUrl(config.repo.path, config.repo.remote));
+  const base = await git.resolveBase(config.repo.path, config.repo.remote, config.repo.baseBranch, auth);
+  const issues = await sonar.openIssues({ kind: "main" });
+  const trust = await new TrustLedger(state.statePaths(config).trust).snapshot(config.rules.benchAfter, config.rules.benchBelow);
+  const files = new Set((await git.git(config.repo.path, ["ls-tree", "-r", "--name-only", base.sha])).stdout.split("\n"));
+  const result = plan({ issues, config, trust, fileExists: (path) => files.has(path) });
+  console.log(`Dry run against ${base.ref} (${base.sha.slice(0, 7)}): ${issues.length} open issues in ${config.sonar.projectKey}. Nothing is changed.`);
+  console.log(`\nTonight the crew would take ${result.picked.length}, for ${result.budget.used} of ${result.budget.total} risk points:`);
+  for (const [i, p] of result.picked.entries()) {
+    console.log(`  ${String(i + 1).padStart(2)}. ${p.issue.rule} in ${p.issue.path}${p.issue.line ? `:${p.issue.line}` : ""} [${p.issue.severity}] risk ${p.risk}, trust ${p.trust.toFixed(2)}`);
+    console.log(`      ${p.issue.message}`);
+  }
+  if (result.skipped.length) {
+    console.log(`\nIt would leave ${result.skipped.length}:`);
+    for (const s of result.skipped) console.log(`  - ${s.issue.rule} in ${s.issue.path}${s.issue.line ? `:${s.issue.line}` : ""}: ${s.reason}`);
+  }
+  const benched = [...trust.values()].filter((t) => t.benched);
+  if (benched.length) console.log(`\nBenched rules: ${benched.map((t) => `${t.rule} (trust ${t.mean.toFixed(2)} after ${t.judged})`).join(", ")}.`);
+  return 0;
+}
+
+async function reportCommand(values: Values): Promise<number> {
+  const { config } = load(values);
+  const [state, { writeReport }, { TrustLedger }, { scribeModel }] = await Promise.all([import("./state.ts"), import("./report.ts"), import("./trust.ts"), import("./model.ts")]);
+  const id = values.night ?? state.currentNightId(config);
+  if (!id) {
+    console.log("No night on record yet.");
+    return 1;
+  }
+  const paths = state.nightPaths(config, id);
+  const night = state.loadNight(paths.state);
+  if (!night) {
+    console.log(`Night ${id} has no saved state at ${paths.state}.`);
+    return 1;
+  }
+  const scribe = scribeModel(config.model, process.env, (reason) => console.error(`Scribe: ${reason}`));
+  const written = await writeReport({ night, config, paths, trust: new TrustLedger(state.statePaths(config).trust), scribe, env: process.env, deliver: false });
+  console.log(`${night.phase === "done" ? "Rebuilt" : `Wrote an interim report (the night is still in phase ${night.phase}):`} ${written.markdownPath} and ${written.htmlPath}`);
+  return 0;
+}
+
+async function doctorCommand(values: Values): Promise<number> {
+  const { config, secrets, source } = load(values);
+  const { doctor } = await import("./doctor.ts");
+  console.log(`Config: ${source}`);
+  const checks = await doctor(config, secrets, process.env);
+  const mark = { ok: "✓", warn: "!", fail: "✗" } as const;
+  for (const check of checks) console.log(`${mark[check.level]} ${check.name.padEnd(30)} ${check.detail}`);
+  const failed = checks.filter((c) => c.level === "fail").length;
+  console.log(failed ? `\n${failed} check${failed === 1 ? "" : "s"} failed; fix ${failed === 1 ? "it" : "them"} before a real night.` : "\nReady for a night.");
+  return failed ? 1 : 0;
+}
+
+async function demoCommand(values: Values): Promise<number> {
+  const { runDemo } = await import("./demo/demo.ts");
+  return runDemo({ pullThePlug: Boolean(values["pull-the-plug"]), quiet: Boolean(values.quiet), seed: parseSeed(values.seed, 7) });
+}
+
+export async function main(argv: readonly string[]): Promise<number> {
+  let parsed: ReturnType<typeof parse>;
+  try {
+    parsed = parse(argv);
+  } catch (error) {
+    console.error(`${(error as Error).message}\n\n${HELP}`);
+    return EXIT_USAGE;
+  }
+  const { command, values, extra } = parsed;
+  if (values.help || command === "help" || command === undefined) {
+    console.log(HELP);
+    return command === undefined && !values.help ? EXIT_USAGE : 0;
+  }
+  if (extra.length) {
+    console.error(`Unexpected argument${extra.length === 1 ? "" : "s"}: ${extra.join(" ")}\n\n${HELP}`);
+    return EXIT_USAGE;
+  }
+  const commands: Record<string, (values: Values) => Promise<number>> = {
+    start,
+    status,
+    plan: planCommand,
+    report: reportCommand,
+    doctor: doctorCommand,
+    demo: demoCommand,
+  };
+  const run = commands[command];
+  if (!run) {
+    console.error(`Unknown command "${command}".\n\n${HELP}`);
+    return EXIT_USAGE;
+  }
+  try {
+    return await run(values);
+  } catch (error) {
+    if (error instanceof ConfigError || error instanceof UsageError) {
+      console.error(error.message);
+      return EXIT_USAGE;
+    }
+    console.error(`night-shift ${command} failed: ${(error as Error).stack ?? String(error)}`);
+    return 1;
+  }
+}
+
+const invokedDirectly = (() => {
+  try {
+    return Boolean(process.argv[1]) && realpathSync(process.argv[1]!) === realpathSync(CLI);
+  } catch {
+    return false;
+  }
+})();
+
+if (invokedDirectly) {
+  const code = await main(process.argv.slice(2));
+  process.exitCode = code;
+  // Anything still holding the event loop open (a keep-alive socket, a stray timer) must not keep a finished run alive.
+  setTimeout(() => process.exit(code), 1_000).unref();
+}

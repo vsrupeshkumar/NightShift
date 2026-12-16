@@ -1,5 +1,6 @@
 import { createProviderFromModel } from "@future-agi/omega-core";
 import type { ModelProvider, ModelRequest, ModelResponse } from "@future-agi/omega-core";
+import { plural } from "./util.ts";
 
 export const OFFLINE_MODEL_ID = "night-shift:offline-scribe";
 
@@ -52,6 +53,8 @@ export interface MorningFacts {
   readonly plugsPulled: number;
   readonly finishedStepsRepeated: number;
   readonly inFlightReruns: number;
+  /** Finished steps whose saved result was handed back after a restart instead of running them again. */
+  readonly handedBack: number;
   readonly wentWrong: readonly string[];
   readonly needsYou: number;
 }
@@ -82,7 +85,6 @@ export function readFacts(request: ModelRequest): ScribeFacts | null {
   return null;
 }
 
-const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 const where = (issue: { path: string; line: number | null }): string => `\`${issue.path}${issue.line ? `:${issue.line}` : ""}\``;
 
 export function writePrOffline(facts: PrFacts): string {
@@ -120,19 +122,22 @@ export function writePrOffline(facts: PrFacts): string {
 export function writeMorningOffline(facts: MorningFacts): string {
   const parts: string[] = [];
   const bumps = facts.wentWrong.length;
-  parts.push(bumps === 0 ? `A quiet night (${facts.hours}).` : `A night with ${plural(bumps, "bump")} (${facts.hours}).`);
-  if (bumps > 0) parts.push(`First, what went wrong: ${facts.wentWrong.slice(0, 3).join("; ")}${bumps > 3 ? `; and ${bumps - 3} more in the report` : ""}.`);
+  parts.push(`${bumps === 0 ? "A quiet night" : `A night with ${plural(bumps, "bump")}`}, ${facts.hours}.`);
+  if (bumps > 0) {
+    const first = facts.wentWrong.slice(0, 3).map((line) => line.replace(/\.$/, ""));
+    parts.push(`First, what went wrong: ${first.join("; ")}${bumps > 3 ? `; and ${bumps - 3} more in the report` : ""}.`);
+  }
   const shipped = facts.shipped === 0 ? "No fix passed SonarQube's gate" : `${plural(facts.shipped, "fix", "fixes")} passed SonarQube's gate and wait for your review`;
   parts.push(`${shipped}${facts.awaitingGate ? `; ${facts.awaitingGate} still wait for SonarQube to analyze them` : ""}.`);
   if (facts.rejected) parts.push(`The Inspector stopped ${plural(facts.rejected, "fix", "fixes")} before anything was pushed.`);
   if (facts.benchedRules.length) parts.push(`The crew sat out ${facts.benchedRules.join(", ")}: its record on ${facts.benchedRules.length === 1 ? "that rule" : "those rules"} is too poor to try unattended.`);
   if (facts.plugsPulled) {
     parts.push(
-      `The plug was pulled ${plural(facts.plugsPulled, "time")}; the crew came back each time and repeated ${facts.finishedStepsRepeated === 0 ? "no finished step" : plural(facts.finishedStepsRepeated, "finished step")}${facts.inFlightReruns ? `, re-running ${plural(facts.inFlightReruns, "step")} that was cut off mid-way` : ""}.`,
+      `The plug was pulled ${plural(facts.plugsPulled, "time")}; the crew came back each time and repeated ${facts.finishedStepsRepeated === 0 ? "no finished step" : plural(facts.finishedStepsRepeated, "finished step")}${facts.handedBack ? ` (${plural(facts.handedBack, "finished step")} handed back ${facts.handedBack === 1 ? "its" : "their"} saved result instead)` : ""}${facts.inFlightReruns ? `, and re-ran ${plural(facts.inFlightReruns, "step")} that ${facts.inFlightReruns === 1 ? "was" : "were"} cut off mid-way` : ""}.`,
     );
   }
   parts.push(facts.needsYou ? `${plural(facts.needsYou, "thing needs", "things need")} you; the list is below.` : "Nothing needs you beyond the reviews.");
-  return `${facts.simulated ? "_Simulated night._ " : ""}${parts.join(" ")}`;
+  return `${facts.simulated ? "Simulated night. " : ""}${parts.join(" ")}`;
 }
 
 /** Scribe's deterministic writer: an Omega model provider that turns facts into text with no network and no key. */

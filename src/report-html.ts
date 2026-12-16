@@ -1,6 +1,6 @@
 import type { ReportData } from "./report.ts";
 import { itemLabel, statusWord } from "./report.ts";
-import { formatDuration, clockTime } from "./util.ts";
+import { clockTime, formatDuration, plural } from "./util.ts";
 
 export function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -14,7 +14,6 @@ function inline(text: string): string {
     .replace(/\[([^\]]+)\]\(((?:https?:\/\/|receipts\/)[^)\s]+)\)/g, '<a href="$2">$1</a>');
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 interface Panel {
   readonly title: string;
@@ -67,7 +66,7 @@ function panels(data: ReportData): Panel[] {
     },
     {
       title: `${clockTime(new Date(data.night.finishedAt ?? data.night.endAt)).slice(0, 5)} · Handover`,
-      caption: `${plural(s.shipped.length, "pull request")} ready for review; ${plural(data.needsYou.length, "thing needs", "things need")} you.`,
+      caption: `${plural(s.shipped.length, s.shipped.length > 0 && s.shipped.every((i) => i.pr?.local) ? "fix" : "pull request", s.shipped.length > 0 && s.shipped.every((i) => i.pr?.local) ? "fixes" : undefined)} ready for review; ${plural(data.needsYou.length, "thing needs", "things need")} you.`,
       art: `<rect width="240" height="150" fill="#3b3f73"/><circle cx="120" cy="150" r="60" fill="#ffcf5c" opacity="0.9"/><rect y="128" width="240" height="22" fill="#2b375f"/>${bot(70, 112, "#9be29b")}${bot(170, 112, "#7cc4ff")}<rect x="104" y="78" width="32" height="40" rx="3" fill="#f8f1d8"/><line x1="110" y1="88" x2="130" y2="88" stroke="#9aa6c4" stroke-width="2"/><line x1="110" y1="96" x2="126" y2="96" stroke="#9aa6c4" stroke-width="2"/><line x1="110" y1="104" x2="128" y2="104" stroke="#9aa6c4" stroke-width="2"/>`,
     },
   ];
@@ -151,7 +150,7 @@ ${rows ? `<table><tr><th>#</th><th>Issue</th><th>Rule</th><th>Verdict</th><th>At
 <h3>Trust ledger</h3>
 ${trustRows ? `<table><tr><th>Rule</th><th>Good</th><th>Bad</th><th>Trust (80% range)</th><th>Tonight</th><th>Status</th></tr>${trustRows}</table>` : "<p>No rule was judged tonight.</p>"}
 <h3>Resilience</h3>
-<p>${resilience.processes} crew processes, ${plural(resilience.restarts, "restart")}, ${resilience.unexpectedCrashes} unexpected crashes. ${resilience.effects.executions} step executions; <strong>${resilience.effects.finishedRepeated.length} finished steps repeated</strong>; ${resilience.effects.inFlightReruns.length} cut off mid-way and run again; ${resilience.replays} results replayed from Omega's journal.</p>
+<p>${resilience.processes} crew processes, ${plural(resilience.restarts, "restart")}, ${resilience.unexpectedCrashes} unexpected crashes. ${resilience.effects.executions} step executions; <strong>${resilience.effects.finishedRepeated.length} finished steps repeated</strong>; ${resilience.effects.inFlightReruns.length} cut off mid-way and run again; ${resilience.effects.replays.length} finished steps handed back instead of running again (${resilience.effects.replays.filter((r) => r.by === "journal").length} by Omega's journal, ${resilience.effects.replays.filter((r) => r.by === "step-result").length} from the step's saved result).</p>
 ${drillRows ? `<table><tr><th>Drill</th><th>At</th><th>The crew was</th><th>Back after</th></tr>${drillRows}</table>` : ""}
 <h3>Timeline</h3><ul>${timeline}</ul>
 <h2>R · Recommendation</h2>${list(data.recommendations, "", true)}

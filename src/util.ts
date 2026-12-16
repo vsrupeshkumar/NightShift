@@ -204,3 +204,8 @@ export function shortKey(key: string): string {
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+/** "1 fix", "3 fixes": a count with the word that agrees with it. */
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}

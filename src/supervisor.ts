@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import type { NightShiftConfig } from "./config.ts";
 import { NightLog, type LogEvent } from "./log.ts";
 import { EXIT_LOCKED } from "./night.ts";
+import { readParked } from "./park.ts";
 import { currentNightId, loadNight, nightPaths, type DrillEntry } from "./state.ts";
 import { formatDuration, readJsonLines, seededRandom, sleep } from "./util.ts";
 
@@ -21,10 +22,21 @@ export interface SuperviseOptions {
   /** Unplanned exits tolerated within 30 minutes before the supervisor gives up. */
   readonly maxCrashes?: number;
   /**
-   * Instead of random times, pull the plug for drill n as soon as `drillWhen[n - 1]` returns true (checked four times a
-   * second). The demo and the tests use this to kill the crew at chosen moments, such as while Tirion is mid-fix.
+   * Instead of random times, drill n follows `drills[n - 1]`. The demo and the tests use this to pull the plug at chosen
+   * moments, such as while Tirion is mid-fix, or the instant after Omega's journal recorded a commit.
    */
-  readonly drillWhen?: readonly ((config: NightShiftConfig) => boolean)[];
+  readonly drills?: readonly DrillPlan[];
+}
+
+/** How one drill picks its moment. */
+export interface DrillPlan {
+  /** Pull the plug as soon as this returns true (checked four times a second). */
+  readonly when?: (config: NightShiftConfig) => boolean;
+  /**
+   * Or start the crew with `--park-at <point>:<step>`: it stops itself once at that exact point, such as
+   * `journaled:commit`, and the plug is pulled while it waits there.
+   */
+  readonly parkAt?: string;
 }
 
 function nightLog(config: NightShiftConfig, echo: boolean): { log: NightLog; drills: string } | null {
@@ -56,6 +68,12 @@ function ourNight(config: NightShiftConfig, since: number): string | null {
   return state && Date.parse(state.startedAt) >= since - 1_000 ? id : null;
 }
 
+/** Whether this crew process has parked itself at its drill point and is waiting for the plug to be pulled. */
+function parkedNow(config: NightShiftConfig, pid: number | undefined): boolean {
+  const id = currentNightId(config);
+  return id !== null && pid !== undefined && readParked(nightPaths(config, id).parked)?.pid === pid;
+}
+
 /** Kills the crew and everything it started (Tirion, the tests): the closest thing to pulling the power cord. */
 function pullPlug(child: ChildProcess): void {
   if (child.pid === undefined) return;
@@ -77,7 +95,7 @@ export async function supervise(options: SuperviseOptions): Promise<number> {
   const startedAt = Date.now();
   let night: string | null = null;
   let drillsDone = 0;
-  const maxDrills = options.drillWhen ? Math.min(options.drillWhen.length, config.drill.maxDrills) : config.drill.maxDrills;
+  const maxDrills = options.drills ? Math.min(options.drills.length, config.drill.maxDrills) : config.drill.maxDrills;
   let stopping: NodeJS.Signals | null = null;
   let child: ChildProcess | null = null;
   const forward = (signal: NodeJS.Signals) => {
@@ -96,7 +114,9 @@ export async function supervise(options: SuperviseOptions): Promise<number> {
   process.on("SIGTERM", onTerm);
   try {
     for (;;) {
-      child = spawn(process.execPath, [...options.workerArgv(night)], { env: options.env, stdio: ["ignore", "inherit", "inherit"], detached: true });
+      const plan = options.drill && drillsDone < maxDrills ? options.drills?.[drillsDone] : undefined;
+      const argv = [...options.workerArgv(night), ...(plan?.parkAt ? ["--park-at", plan.parkAt] : [])];
+      child = spawn(process.execPath, argv, { env: options.env, stdio: ["ignore", "inherit", "inherit"], detached: true });
       const running = child;
       let drill: DrillEntry | null = null;
       let timer: NodeJS.Timeout | undefined;
@@ -114,7 +134,7 @@ export async function supervise(options: SuperviseOptions): Promise<number> {
         }
       };
       if (options.drill && drillsDone < maxDrills) {
-        const when = options.drillWhen?.[drillsDone];
+        const when = plan?.parkAt ? () => parkedNow(config, running.pid) : plan?.when;
         if (when) {
           timer = setInterval(() => {
             let ready = false;

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative } from "node:path";
 import {
@@ -13,7 +14,7 @@ import {
   tool,
   toolStep,
 } from "@future-agi/omega-core";
-import type { JsonObject, JsonValue } from "@future-agi/omega-core";
+import type { JsonObject, JsonValue, ModelProvider, ModelRequest, ModelResponse } from "@future-agi/omega-core";
 import type { NightShiftConfig, Secrets } from "./config.ts";
 import { changesSince, commitOnce, diffSince, git, prepareWorktree, pushBranch } from "./git.ts";
 import type { GitHubClient, PullRequestInfo } from "./github.ts";
@@ -22,10 +23,20 @@ import type { NightLog } from "./log.ts";
 import { factsMessage, SCRIBE_INSTRUCTIONS, type PrFacts, type ScribeModel } from "./model.ts";
 import { renderPrBody, renderReceipt, type ReceiptInput } from "./receipt.ts";
 import type { AnalysisTarget, GateResult, SonarApi, SonarIssue } from "./sonar.ts";
-import { recordEffect, type AttemptOutcome, type FoundIssue, type GateSummary, type NightPaths, type PrRef, type Verdict } from "./state.ts";
+import {
+  recordEffect,
+  type AttemptOutcome,
+  type EffectPhase,
+  type FoundIssue,
+  type GateSummary,
+  type NightPaths,
+  type PrRef,
+  type ReplaySource,
+  type Verdict,
+} from "./state.ts";
 import { runTirion, type TirionStatus } from "./tirion.ts";
 import type { TrustLedger } from "./trust.ts";
-import { errorMessage, formatDuration, readJson, sleep, writeJsonAtomic } from "./util.ts";
+import { errorMessage, formatDuration, plural, readJson, sleep, writeJsonAtomic } from "./util.ts";
 
 /** The eight steps every fix goes through, in order. */
 export const WORK_STEPS = ["brief", "fix", "inspect", "explain", "commit", "publish", "gate", "record"] as const;
@@ -46,9 +57,16 @@ export interface Job {
   readonly pr: PrRef | null;
 }
 
+/**
+ * The points a step passes once its work is done: `work` (its result not saved yet), `saved` (saved, but Omega's journal
+ * has not recorded the step yet) and `journaled` (Omega's journal recorded it; the checkpoint comes next).
+ */
+export const PARK_POINTS = ["work", "saved", "journaled"] as const;
+export type ParkPoint = (typeof PARK_POINTS)[number];
+
 export interface CrewHooks {
-  /** Called after a tool step's work is done and before Omega checkpoints it. Tests use it to freeze the crew there. */
-  readonly afterToolWork?: (step: WorkStep, runId: string) => void | Promise<void>;
+  /** Called at each of a step's points. Drills park the crew at one of them to pull the plug at that exact instant. */
+  readonly at?: (point: ParkPoint, step: WorkStep, job: Job) => void | Promise<void>;
 }
 
 export interface Crew {
@@ -116,7 +134,6 @@ const ACTOR: Record<WorkStep, "Dispatcher" | "Fixer" | "Inspector" | "Scribe" | 
   record: "Dispatcher",
 };
 
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export const label = (issue: SonarIssue): string => `${issue.rule.split(":").pop()} in ${issue.path}${issue.line ? `:${issue.line}` : ""}`;
 
@@ -181,7 +198,7 @@ function verdictOf(inspection: InspectOut, publish: PublishOut, gate: GateOut): 
 }
 
 function summaryOf(verdict: Verdict, inspection: InspectOut, publish: PublishOut, gate: GateOut): string {
-  const where = publish.pr ? (publish.pr.local ? `local branch ${publish.pr.branch}` : `PR #${publish.pr.number}`) : "";
+  const where = publish.pr ? (publish.pr.local ? `Local branch ${publish.pr.branch}` : `PR #${publish.pr.number}`) : "";
   switch (verdict) {
     case "shipped":
       return `${where} passed SonarQube's quality gate (${plural(inspection.linesChanged, "line")} changed; tests green).`;
@@ -205,25 +222,74 @@ function toPrRef(pr: PullRequestInfo, branch: string, headSha: string): PrRef {
   return { branch, local: false, number: pr.number, url: pr.url, nodeId: pr.nodeId, headSha };
 }
 
-/** Builds the per-issue Omega workflow. Each tool is idempotent, so Omega may run one again after a crash. */
-export function buildFixWorkflow(crew: Crew) {
+/**
+ * Builds the Omega workflow for one attempt at one issue. Each step saves its result before it counts as finished, and a
+ * step that already finished hands that result back instead of running again. Omega's journal does the same for a step
+ * it recorded, and re-runs a step cut off mid-way: every tool here is safe to run again until it has finished.
+ */
+export function buildFixWorkflow(crew: Crew, job: Job) {
   const { config, paths, log } = crew;
   const repo = config.repo.path;
 
-  const executed = new Set<string>();
-  /** Wraps a step's work: logs it to the effects ledger before and after, so a repeat would be visible. */
+  /** Steps this process ran, or handed back from a saved result. A step that finishes without being here, Omega replayed. */
+  const handled = new Map<WorkStep, "ran" | "handed-back">();
+  const ledger = (step: WorkStep, phase: EffectPhase, extra: { ms?: number; by?: ReplaySource } = {}) =>
+    recordEffect(paths.effects, { at: new Date().toISOString(), pid: process.pid, runId: job.runId, step, phase, ...extra });
+  const stepFile = (step: WorkStep) => paths.step(job.issue.key, job.attempt, step);
+  const handedBack = (step: WorkStep, what: string) => {
+    handled.set(step, "handed-back");
+    ledger(step, "replay", { by: "step-result" });
+    log.line(ACTOR[step], `Step ${WORK_STEPS.indexOf(step) + 1}/8 (${step}) had finished before the restart, but Omega had not recorded it yet; handed back ${what} instead of running it again.`, "replayed", {
+      runId: job.runId,
+      step,
+      by: "step-result",
+    });
+  };
+
+  /** Wraps a tool step's work: a saved result is handed back; otherwise the work runs, and its result is saved. */
   const effect =
     <A extends { job: Job }, R>(step: WorkStep, work: (args: A) => Promise<R>) =>
     async (input: JsonObject): Promise<JsonValue> => {
-      const args = input as unknown as A;
+      const saved = readJson<{ result: JsonValue }>(stepFile(step));
+      if (saved) {
+        handedBack(step, "its saved result");
+        return saved.result;
+      }
+      handled.set(step, "ran");
       const started = Date.now();
-      recordEffect(paths.effects, { at: new Date().toISOString(), pid: process.pid, runId: args.job.runId, step, phase: "start" });
-      executed.add(`${args.job.runId}|${step}`);
-      const result = await work(args);
-      recordEffect(paths.effects, { at: new Date().toISOString(), pid: process.pid, runId: args.job.runId, step, phase: "finish", ms: Date.now() - started });
-      await crew.hooks?.afterToolWork?.(step, args.job.runId);
-      return result as unknown as JsonValue;
+      ledger(step, "start");
+      const result = (await work(input as unknown as A)) as unknown as JsonValue;
+      await crew.hooks?.at?.("work", step, job);
+      writeJsonAtomic(stepFile(step), { result });
+      ledger(step, "finish", { ms: Date.now() - started });
+      await crew.hooks?.at?.("saved", step, job);
+      return result;
     };
+
+  /** Scribe's model, with this attempt's answer saved, so a restart hands the explanation back instead of asking again. */
+  const scribeProvider = {
+    id: crew.scribe.provider.id,
+    supports: crew.scribe.provider.supports,
+    async generate(request: ModelRequest): Promise<ModelResponse> {
+      const asked = createHash("sha256")
+        .update(JSON.stringify(request.messages.map((m) => [m.role, m.content])))
+        .digest("hex");
+      const saved = readJson<{ asked: string; response: ModelResponse }>(stepFile("explain"));
+      if (saved?.asked === asked) {
+        handedBack("explain", "the explanation it had written");
+        return saved.response;
+      }
+      handled.set("explain", "ran");
+      const started = Date.now();
+      ledger("explain", "start");
+      const response = await crew.scribe.provider.generate(request);
+      await crew.hooks?.at?.("work", "explain", job);
+      writeJsonAtomic(stepFile("explain"), { asked, response });
+      ledger("explain", "finish", { ms: Date.now() - started });
+      await crew.hooks?.at?.("saved", "explain", job);
+      return response;
+    },
+  } as ModelProvider;
 
   const briefTool = tool({
     name: "nightshift_brief",
@@ -567,8 +633,8 @@ export function buildFixWorkflow(crew: Crew) {
 
   const tools = new ToolRegistry();
   for (const t of [briefTool, fixTool, inspectTool, commitTool, publishTool, gateTool, recordTool]) tools.register(t);
-  const runtime = new OmegaRuntime({ tools, providers: new ProviderRegistry().register(crew.scribe.provider) });
-  const scribe = { id: "scribe", name: "Scribe", instructions: SCRIBE_INSTRUCTIONS, model: crew.scribe.provider.id, tools: [] };
+  const runtime = new OmegaRuntime({ tools, providers: new ProviderRegistry().register(scribeProvider) });
+  const scribe = { id: "scribe", name: "Scribe", instructions: SCRIBE_INSTRUCTIONS, model: scribeProvider.id, tools: [] };
   const { workflow } = defineWorkflow({
     id: "night-shift-fix-issue",
     name: "Night Shift: fix one SonarQube issue",
@@ -598,7 +664,7 @@ export function buildFixWorkflow(crew: Crew) {
       outputStep("final", { inputFrom: "nodes.record.content" }),
     ],
   });
-  return { workflow, runtime, scribe, executed };
+  return { workflow, runtime, scribe, handled, ledger };
 }
 
 export interface AttemptRun {
@@ -624,29 +690,28 @@ export async function runAttempt(crew: Crew, job: Job): Promise<AttemptRun> {
   const done = readJson<AttemptOutcome>(resultFile);
   if (done) return { outcome: done, how: "done", replayed: [] };
 
-  const { workflow, runtime, scribe, executed } = buildFixWorkflow(crew);
+  const { workflow, runtime, scribe, handled, ledger } = buildFixWorkflow(crew, job);
   const replayed: WorkStep[] = [];
   const checkpointFile = paths.checkpoint(job.issue.key, job.attempt);
-  const onEvent = (event: { kind: string; nodeId?: string; checkpoint?: unknown; error?: string }) => {
+  const onEvent = async (event: { kind: string; nodeId?: string; checkpoint?: unknown; error?: string }) => {
     if (event.kind === "workflow.checkpointed" && event.checkpoint) writeJsonAtomic(checkpointFile, event.checkpoint);
     const step = event.nodeId as WorkStep | undefined;
     if (!step || !(WORK_STEPS as readonly string[]).includes(step)) return;
-    if (step === "explain") {
-      if (event.kind === "workflow.step.started") recordEffect(paths.effects, { at: new Date().toISOString(), pid: process.pid, runId: job.runId, step, phase: "start" });
-      if (event.kind === "workflow.step.finished") {
-        recordEffect(paths.effects, { at: new Date().toISOString(), pid: process.pid, runId: job.runId, step, phase: "finish" });
-        log.line("Scribe", `Wrote the explanation (${crew.scribe.label}).`, "explained", { runId: job.runId });
-      }
-      return;
-    }
-    if (event.kind === "workflow.step.finished" && !executed.has(`${job.runId}|${step}`)) {
+    if (event.kind === "workflow.step.failed") log.line(ACTOR[step], `Step ${step} failed: ${event.error ?? "unknown error"}`, "step-failed", { runId: job.runId });
+    if (event.kind !== "workflow.step.finished") return;
+    if (!handled.has(step)) {
+      // Omega's journal held this step's result from before the restart and handed it back: the work did not run again.
       replayed.push(step);
+      ledger(step, "replay", { by: "journal" });
       log.line(ACTOR[step], `Step ${WORK_STEPS.indexOf(step) + 1}/8 (${step}) had finished before the restart; Omega's journal replayed its result instead of running it again.`, "replayed", {
         runId: job.runId,
         step,
+        by: "journal",
       });
+      return;
     }
-    if (event.kind === "workflow.step.failed") log.line(ACTOR[step], `Step ${step} failed: ${event.error ?? "unknown error"}`, "step-failed", { runId: job.runId });
+    if (step === "explain" && handled.get(step) === "ran") log.line("Scribe", `Wrote the explanation (${crew.scribe.label}).`, "explained", { runId: job.runId });
+    await crew.hooks?.at?.("journaled", step, job);
   };
   const journal = { store: new FileOmegaDurableTaskJournalStore(paths.journal), runId: job.runId };
   const runner = new AgentWorkflowRunner({ runtime, agents: [scribe as never], journal, onEvent: onEvent as never });

@@ -1,0 +1,210 @@
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadConfig, type NightShiftConfig } from "../config.ts";
+import { git } from "../git.ts";
+import { currentNightId, effectStats, loadNight, nightPaths, readDrills, readEffects, statePaths, type EffectEntry } from "../state.ts";
+import { supervise, type DrillPlan } from "../supervisor.ts";
+import { TrustLedger } from "../trust.ts";
+import { formatDuration } from "../util.ts";
+import { startSonarSimulator, type Simulator } from "./sonar-simulator.ts";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const EXAMPLE = resolve(HERE, "..", "..", "examples", "patient");
+const FIXTURE = join(HERE, "patient-issues.json");
+const STANDIN = join(HERE, "tirion-standin.ts");
+const CLI = resolve(HERE, "..", "cli.ts");
+
+/** Variables that could point the demo at real services, or override its config. None of them reach the demo crew. */
+const DROP = /^(SONAR_|NIGHTSHIFT_|TIRION_|GITHUB_TOKEN$|GH_TOKEN$|SLACK_WEBHOOK_URL$|DISCORD_WEBHOOK_URL$)/;
+
+export interface DemoOptions {
+  readonly pullThePlug: boolean;
+  readonly quiet: boolean;
+  readonly seed: number;
+  /** Where demo nights go. Default: .nightshift/demo under the current directory, never the repo's own runs/. */
+  readonly baseDir?: string;
+  /** How long the Tirion stand-in takes per fix. */
+  readonly fixDelayMs?: number;
+  /** How long the SonarQube simulator takes to analyze a branch. */
+  readonly analysisDelayMs?: number;
+}
+
+export interface PreparedDemo {
+  readonly root: string;
+  readonly repo: string;
+  readonly configPath: string;
+  readonly config: NightShiftConfig;
+  readonly env: NodeJS.ProcessEnv;
+  readonly simulator: Simulator;
+}
+
+/** The demo's environment: the caller's, minus anything that names a real service, a token or a config override. */
+export function demoEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(env)) if (!DROP.test(name)) out[name] = value;
+  out.OMEGA_TELEMETRY = env.OMEGA_TELEMETRY ?? "0";
+  return out;
+}
+
+/**
+ * Builds a throwaway world for one demo night: a git repo made from examples/patient, a SonarQube simulator serving its
+ * issues, a config that points the crew at both, and a trust ledger whose history benches one rule.
+ */
+export async function prepareDemo(options: Omit<DemoOptions, "pullThePlug" | "quiet">): Promise<PreparedDemo> {
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+  const root = resolve(options.baseDir ?? join(".nightshift", "demo"), stamp);
+  const repo = join(root, "repo");
+  mkdirSync(root, { recursive: true });
+  cpSync(EXAMPLE, repo, { recursive: true });
+  const identity = ["-c", "user.name=Demo Team", "-c", "user.email=demo@example.invalid"];
+  await git(repo, ["init", "-q", "-b", "main"]);
+  await git(repo, ["add", "-A"]);
+  await git(repo, [...identity, "commit", "-q", "-m", "The patient: a small shop module with open SonarQube issues"]);
+
+  const simulator = await startSonarSimulator({
+    repo,
+    projectKey: "patient",
+    baseBranch: "main",
+    issuesFile: FIXTURE,
+    analysisDelayMs: options.analysisDelayMs ?? 2_500,
+  });
+  const configPath = join(root, "nightshift.config.json");
+  const file = {
+    repo: { path: "repo", baseBranch: "main", remote: "origin", github: null, authorName: "Night Shift (demo)", authorEmail: "night-shift@users.noreply.github.com" },
+    sonar: { url: simulator.url, organization: null, projectKey: "patient", branch: null },
+    night: { end: "+30m", patrolMinutes: 1, patrolUntilEnd: false },
+    budget: { riskPoints: 20, maxFixes: 8, maxAttempts: 2, maxPerFile: 1 },
+    tirion: { command: process.execPath, args: [STANDIN, "--delay-ms", String(options.fixDelayMs ?? 1_500)], access: "workspace", timeoutSeconds: 120, passEnv: [], vortex: false },
+    checks: { setup: null, test: [process.execPath, "--test"], timeoutSeconds: 120 },
+    publish: { mode: "local", draft: true, autoMerge: false, labels: ["night-shift"], gateTimeoutMinutes: 2, gatePollSeconds: 1 },
+    model: "offline",
+    drill: { maxDrills: DEMO_DRILLS.length, minMinutes: 1, maxMinutes: 2, restartDelaySeconds: 2, seed: options.seed },
+    stateDir: ".nightshift",
+    runsDir: "runs",
+    simulated: true,
+  };
+  writeFileSync(configPath, `${JSON.stringify(file, null, 2)}\n`);
+  const env = demoEnv(process.env);
+  const { config } = loadConfig({ configPath, env });
+
+  // Three earlier nights went badly for S3776 (cognitive complexity): the ledger benches the rule tonight.
+  const ledger = new TrustLedger(statePaths(config).trust);
+  for (const [n, night] of ["2026-12-08", "2026-12-10", "2026-12-12"].entries()) {
+    await ledger.record({
+      rule: "javascript:S3776",
+      verdict: "failure",
+      issueKey: `AZnsHistory0${n + 1}`,
+      night,
+      attempt: 1,
+      source: "history",
+      reason: n === 1 ? "a person closed the PR: the split changed behaviour" : "tests failed after the refactor",
+      at: `${night}T02:${10 + n}:00.000Z`,
+    });
+  }
+  return { root, repo, configPath, config, env, simulator };
+}
+
+/** Steps whose latest effect line is a start: they were running when the plug was pulled, or are running now. */
+function inFlight(entries: readonly EffectEntry[], step: string): string[] {
+  const last = new Map<string, EffectEntry["phase"]>();
+  for (const entry of entries) if (entry.step === step) last.set(entry.runId, entry.phase);
+  return [...last].filter(([, phase]) => phase === "start").map(([runId]) => runId);
+}
+
+const finished = (entries: readonly EffectEntry[], step: string): number => entries.filter((e) => e.step === step && e.phase === "finish").length;
+
+function effectsNow(config: NightShiftConfig): EffectEntry[] {
+  const id = currentNightId(config);
+  return id ? readEffects(nightPaths(config, id).effects) : [];
+}
+
+/**
+ * The demo's four pulls of the plug, one for each way a step can be caught:
+ * 1. mid-fix, while Tirion is working: the fix is cut off, and runs again after the restart;
+ * 2. the instant after Omega's journal recorded a commit, before the checkpoint: the journal hands the commit back;
+ * 3. mid-gate, while SonarQube is still analysing: the crew picks the attempt up again at the gate;
+ * 4. the instant after a publish saved its result, before Omega's journal recorded it: the saved result is handed back.
+ */
+export const DEMO_DRILLS: readonly DrillPlan[] = [
+  {
+    when: (config) => {
+      const effects = effectsNow(config);
+      return finished(effects, "record") >= 1 && inFlight(effects, "fix").length > 0;
+    },
+  },
+  { parkAt: "journaled:commit" },
+  {
+    when: (config) => {
+      const effects = effectsNow(config);
+      return finished(effects, "record") >= 2 && inFlight(effects, "gate").length > 0;
+    },
+  },
+  { parkAt: "saved:publish" },
+];
+
+export async function runDemo(options: DemoOptions): Promise<number> {
+  const started = Date.now();
+  const demo = await prepareDemo(options);
+  const { config, simulator } = demo;
+  const say = (text: string) => console.log(text);
+  say(`Night Shift demo (SIMULATED): a SonarQube simulator and a scripted Tirion stand-in, no keys, nothing leaves this machine.`);
+  say(`Working copy: ${demo.repo}`);
+  say(
+    options.pullThePlug
+      ? "Pull-the-plug is on: the crew is killed four times (SIGKILL to its whole process group) and restarted each time:\n" +
+          "mid-fix, right after Omega's journal recorded a commit, mid-gate, and right after a publish saved its result.\n"
+      : "",
+  );
+  let code: number;
+  try {
+    code = await supervise({
+      config,
+      env: demo.env,
+      drill: options.pullThePlug,
+      seed: options.seed,
+      echo: !options.quiet,
+      workerArgv: (night) => [CLI, "start", "--worker", "--config", demo.configPath, ...(options.quiet ? ["--quiet"] : []), ...(night ? ["--night", night] : [])],
+      drills: options.pullThePlug ? DEMO_DRILLS : undefined,
+    });
+  } finally {
+    await simulator.close();
+  }
+  const id = currentNightId(config);
+  const paths = id ? nightPaths(config, id) : null;
+  const night = paths ? loadNight(paths.state) : undefined;
+  if (!paths || !night) {
+    console.error(`The demo crew did not leave a night on record (exit ${code}).`);
+    return 1;
+  }
+  const stats = effectStats(readEffects(paths.effects));
+  const drills = readDrills(paths.drills);
+  say("");
+  say(`Demo night ${night.id} finished in ${formatDuration(Date.now() - started)} with phase "${night.phase}" (exit ${code}).`);
+  for (const item of night.items) {
+    const what = `${item.issue.rule.split(":").pop()} in ${item.issue.path}${item.issue.line ? `:${item.issue.line}` : ""}`;
+    say(`  ${item.status.padEnd(13)} ${what.padEnd(28)} ${item.attempts.length} attempt${item.attempts.length === 1 ? "" : "s"}: ${item.note}`);
+  }
+  if (night.plan) say(`  Left for people: ${night.plan.skipped.map((s) => `${s.rule.split(":").pop()} in ${s.path} (${s.code})`).join(", ") || "nothing"}.`);
+  const short = (runId: string) => runId.split("/").slice(1).join(" ");
+  const listed = (rows: readonly { runId: string; step: string }[]) => (rows.length ? ` (${rows.map((r) => `${r.step} of ${short(r.runId)}`).join("; ")})` : "");
+  const byJournal = stats.replays.filter((r) => r.by === "journal");
+  const bySaved = stats.replays.filter((r) => r.by === "step-result");
+  say(`  Crew processes: ${night.processes.length}; plugs pulled: ${drills.length}. From the effects ledger (${paths.effects}):`);
+  say(`    finished steps repeated: ${stats.finishedRepeated.length}`);
+  say(`    cut off mid-way and run again: ${stats.inFlightReruns.length}${listed(stats.inFlightReruns)}`);
+  say(`    handed back by Omega's journal instead of running again: ${byJournal.length}${listed(byJournal)}`);
+  say(`    handed back from a step's saved result instead of running again: ${bySaved.length}${listed(bySaved)}`);
+  say(`  Morning report: ${paths.reportMd}`);
+  say(`                  ${paths.reportHtml}`);
+  say(`  Night log:      ${paths.humanLog}`);
+  say(`  The fixes:      git -C ${demo.repo} log --oneline --branches='night-shift/*'`);
+  if (stats.finishedRepeated.length > 0) {
+    console.error(`\nCLAIM FAILED: ${stats.finishedRepeated.length} finished step(s) ran again: ${stats.finishedRepeated.map((r) => `${r.runId} ${r.step} x${r.times}`).join(", ")}`);
+    return 1;
+  }
+  if (options.pullThePlug && drills.length < DEMO_DRILLS.length) {
+    console.error(`\nThe demo meant to pull the plug ${DEMO_DRILLS.length} times but did so ${drills.length} time(s); the crew finished first.`);
+  }
+  return code === 0 && night.phase === "done" ? 0 : 1;
+}

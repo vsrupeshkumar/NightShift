@@ -1,54 +1,16 @@
-# Night Shift: pending work (paused 2026-12-15)
+# Night Shift: pending work (resumed 2026-12-16)
 
-Paused at the user's request. **Nothing is committed yet.** The removal of the old product is staged, and the new code (`src/`, `package.json`, `package-lock.json`, `tsconfig.json`, `.gitignore`) is untracked. It exists only in this container until it is committed and pushed to `vsrupeshkumar/quirky-knuth-i8ur7q`.
+The crew is complete and verified end to end by the keyless demo; see `.agent/verification.md` once written. Work is committed to `vsrupeshkumar/quirky-knuth-i8ur7q` (draft PR victrvondoom/Night-Shift#19).
 
-Last verified: `npx tsc --noEmit` exits 0 for all 20 modules in `src/`. No tests exist yet. Only one end-to-end check has run: an earlier smoke test of a single attempt through the Omega workflow, using a fake Tirion.
+## 1. The crew: done
 
-## 1. Finish the crew (in progress)
-
-- [ ] **`src/cli.ts`** has not been written, but the `package.json` scripts already point at it.
-  - Set `process.env.OMEGA_TELEMETRY ??= "0"` before any dynamic import that loads Omega. Omega reads `OMEGA_TELEMETRY` and `DO_NOT_TRACK`. It has no variable for an update check.
-  - `start` runs supervised by default: `supervise({ workerArgv: (night) => [cli, "start", "--worker", ...passthrough, ...(night ? ["--night", night] : [])] })`. Its flags are `--config`, `--until`, `--drill`, `--seed`, `--quiet` and `--no-supervisor`.
-  - `start --worker [--night id]` is one crew process that calls `runNight({ night })`. On SIGINT or SIGTERM it marks its own process record in `state.json` (for example "stopped by SIGTERM"), then exits with 130 or 143.
-  - The other commands:
-    - `status`
-    - `plan`: a dry run through `resolveBase` and the planner that changes nothing
-    - `report [--night]`: `writeReport` with `deliver: false`
-    - `demo [--pull-the-plug]`
-    - `doctor`: `src/doctor.ts` is written. It prints ✓, ! or ✗ for each check and exits 1 if any check fails.
-  - Exit codes are 0 for ok, 1 for failed, 2 for a usage or config error, and 3 when another crew holds the lock (`EXIT_LOCKED`).
-- [ ] **`src/demo/sonar-simulator.ts`** is a `node:http` stand-in for the SonarQube endpoints that `SonarClient` calls:
-  - `components/show`.
-  - `issues/search`. With no branch it serves the main-branch fixture. With `branch=` it returns the issues found in the branch's added lines and honors `inNewCodePeriod`. With `issues=` it returns issue states.
-  - `project_branches/list`. A branch's analysis becomes ready a few seconds after a new tip SHA appears, and the entry includes `commit.sha`.
-  - `project_pull_requests/list`, which returns an empty list.
-  - `qualitygates/project_status`, which fails when `new_violations` is greater than 0.
-  - `rules/show`. Write our own short rule descriptions rather than copying SonarSource's text.
-  - Detectors that run on added lines: `var ` → `javascript:S3504`, empty catch → S2486/S108, nested ternary → S3358.
-- [ ] **`src/demo/tirion-standin.ts`** must:
-  - accept the real flags that `tirionArgs()` passes, plus `--delay-ms`
-  - read the brief from stdin and parse its `<!-- nightshift-brief {...} -->` header
-  - apply scripted edits for each rule and attempt
-  - print result JSON (`final_text`, `outcome`, `session_id`) and write the `-o` file
-  - exit 1 when its pattern is not found
-- [ ] **`examples/patient/`** is a small `node:test` JS project, plus a `sonar-issues.json` fixture. Its issues must cover every path:
-
-  | Issue | Expected path |
-  |---|---|
-  | S1481, unused variable | ships |
-  | S1126, boolean return | ships |
-  | S3358, nested ternary | attempt 1 adds `var`, the gate fails, repair attempt 2 ships |
-  | S2486, empty catch | the naive rethrow breaks a test, so it is rejected |
-  | S3776 | benched by seeded trust (3 failures) |
-  | S1854, in the same file as S1481 | skipped: one fix per file |
-  | `vendor/legacy.js` | excluded path |
-- [ ] **`src/demo/demo.ts`** runs the keyless demo:
-  - Copy `examples/patient` to `.nightshift/demo/<stamp>/repo`, never to the repo's own `runs/`.
-  - Run `git init` on `main` and start the simulator.
-  - Write a demo config: `simulated: true`, publish mode local, short timings, `patrolUntilEnd: false`, and `tirion.command` set to `process.execPath` plus the stand-in's path.
-  - Seed the trust memory and run the crew through `supervise`.
-  - With `--pull-the-plug`, use `drillWhen` to kill the crew twice: first while a `fix` step is in flight, then while a `gate` step is waiting.
-  - Print the report paths.
+- `src/cli.ts`: the `start` (supervised by default), `status`, `plan`, `report`, `doctor` and `demo` commands, plus the drill aid `--park-at <point>:<step>`.
+- `src/demo/`: the SonarQube simulator, the Tirion stand-in, the `examples/patient` fixture, and the demo runner with four drill plans.
+- Crash safety now has three layers, all proven by `npm run demo -- --pull-the-plug` (4 plugs pulled, 0 finished steps repeated):
+  - Each step saves its result in `steps/<key>-a<n>/<step>.json` before its `finish` ledger line. A re-run hands the saved result back. This covers Omega's window where a cut-off idempotent tool's journal record stays `started`, and Omega simply runs it again.
+  - Omega's journal hands back a step it recorded as succeeded but never checkpointed. Proven by the `journaled:commit` drill, and git shows exactly one commit.
+  - The Scribe's model answer is saved per attempt, because Omega does not journal agent steps (only the tool calls inside them).
+- The effects ledger has `start`, `finish` and `replay` (by `journal` or `step-result`) entries. `effectStats` reads them in order: a start after a finish is a finished step repeated; a start after an unfinished start is a cut-off rerun.
 
 ## 2. Tests (`test/*.test.ts`, run with `npm test`)
 
@@ -63,12 +25,12 @@ Cover each module:
 - `inspector`: scope rules, edited tests, the scrubbed environment
 - `github` against a fake server, for both REST and GraphQL
 - `report`: SBAR order, "what went wrong" first, HTML escaping, no scripts
-- `supervisor`: night pinning and `drillWhen`
+- `supervisor`: night pinning, drill plans (`when` and `parkAt`)
 
 Also add three larger tests:
 - an offline night end to end, using the simulator and the stand-in
 - an automated pull-the-plug test: SIGKILL mid-fix, restart, then check that `finishedRepeated` is 0 and the outcomes match
-- journal replay through `hooks.afterToolWork`
+- journal replay and saved-result replay through `--park-at` / `hooks.at` (points `work`, `saved`, `journaled`)
 
 Target at least 80% line coverage (`npm run coverage` writes `coverage/lcov.info`).
 

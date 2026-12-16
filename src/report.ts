@@ -19,7 +19,7 @@ import {
   type NightState,
 } from "./state.ts";
 import { summarize, type RuleTrust, type TrustEvent, type TrustLedger } from "./trust.ts";
-import { clockTime, formatDuration, readJsonLines } from "./util.ts";
+import { clockTime, formatDuration, plural, readJsonLines } from "./util.ts";
 
 export interface Resilience {
   readonly processes: number;
@@ -27,7 +27,6 @@ export interface Resilience {
   readonly drills: readonly DrillEntry[];
   readonly unexpectedCrashes: number;
   readonly effects: EffectStats;
-  readonly replays: number;
 }
 
 export interface ReportData {
@@ -51,7 +50,6 @@ const STATUSES: readonly ItemStatus[] = ["queued", "working", "awaiting-gate", "
 const TIMELINE_KINDS = new Set(["started", "restarted", "planned", "red-base", "repair", "drill", "done", "stale", "crashed", "gave-up", "attempt-error"]);
 
 export const itemLabel = (item: NightItem): string => `${item.issue.rule.split(":").pop()} in ${item.issue.path}${item.issue.line ? `:${item.issue.line}` : ""}`;
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export function buildReportData(input: {
   night: NightState;
@@ -75,7 +73,6 @@ export function buildReportData(input: {
     drills,
     unexpectedCrashes,
     effects,
-    replays: events.filter((e) => e.kind === "replayed").length,
   };
 
   const wentWrong: string[] = [];
@@ -93,11 +90,20 @@ export function buildReportData(input: {
   for (const item of byStatus.rejected) {
     const reasons = item.attempts.at(-1)?.outcome?.reasons.join("; ") ?? item.note;
     wentWrong.push(`The Inspector rejected the fix for ${itemLabel(item)}: ${reasons}.`);
-    needsYou.push(`${itemLabel(item)} (\`${item.issue.rule}\`) needs a person: the crew's fix was rejected (${reasons}).`);
+    needsYou.push(`${itemLabel(item)} (\`${item.issue.rule}\`) needs a person. The crew's fix was rejected: ${reasons}.`);
   }
   for (const item of byStatus["gate-failed"]) {
     wentWrong.push(`SonarQube's gate failed on ${prLabel(item.pr)} for ${itemLabel(item)} after ${plural(item.attempts.length, "attempt")}: ${item.gate?.detail ?? "no detail"}`);
     needsYou.push(`Look at ${prLabel(item.pr)} (${itemLabel(item)}): SonarQube's gate still fails after ${plural(item.attempts.length, "attempt")}. Close it or fix it by hand.`);
+  }
+  for (const item of night.items) {
+    const last = item.attempts.at(-1);
+    if (!last || !["shipped", "merged", "confirmed"].includes(item.status)) continue;
+    for (const attempt of item.attempts.slice(0, -1)) {
+      if (attempt.outcome?.verdict !== "gate-failed") continue;
+      const found = attempt.outcome.newIssues.map((i) => `${i.rule.split(":").pop()} at line ${i.line ?? "?"}: ${i.message.replace(/\.$/, "")}`).join("; ");
+      wentWrong.push(`SonarQube failed attempt ${attempt.n} at ${itemLabel(item)}${found ? ` (${found})` : ""}; Tirion repaired it in attempt ${last.n}.`);
+    }
   }
   for (const item of byStatus.error) {
     wentWrong.push(`${itemLabel(item)}: ${item.note}`);
@@ -136,13 +142,20 @@ export function buildReportData(input: {
     .sort((a, b) => a.mean - b.mean);
   for (const t of trust.filter((r) => r.benched)) {
     const open = night.plan?.skipped.filter((s) => s.rule === t.rule && s.code === "benched").length ?? 0;
-    if (open) needsYou.push(`Rule \`${t.rule}\` is benched (trust ${t.mean.toFixed(2)} after ${t.judged} judged attempts); its ${plural(open, "open issue")} wait for a person.`);
+    if (open) needsYou.push(`Rule \`${t.rule}\` is benched (trust ${t.mean.toFixed(2)} after ${t.judged} judged attempts); its ${plural(open, "open issue")} ${open === 1 ? "waits" : "wait"} for a person.`);
   }
   if (night.settings.publishMode === "local" && night.items.some((i) => i.pr?.local) && !night.simulated) {
     needsYou.push("Fixes are on local branches (publish mode local). Push them, or set publish.mode to github for pull requests.");
   }
 
-  if (byStatus.shipped.length) recommendations.push(`Review and merge the ${plural(byStatus.shipped.length, "pull request")} that passed SonarQube's gate; each carries its receipt.`);
+  if (byStatus.shipped.length) {
+    const local = byStatus.shipped.every((i) => i.pr?.local);
+    recommendations.push(
+      local
+        ? `Review the ${plural(byStatus.shipped.length, "fix", "fixes")} that passed SonarQube's gate on their local branches; each has a receipt. Push them to open pull requests.`
+        : `Review and merge the ${plural(byStatus.shipped.length, "pull request")} that passed SonarQube's gate; each carries its receipt.`,
+    );
+  }
   if (byStatus.rejected.length || byStatus["gate-failed"].length) recommendations.push("Read the receipts of the failed attempts before changing the crew's rules: they show what Tirion tried and why it was stopped.");
   if (trust.some((t) => t.benched)) recommendations.push("Fix the benched rules' issues by hand; the crew will keep sitting them out until its record on them improves.");
   if (byStatus["not-started"].length) recommendations.push("Start the crew earlier, or lower budget.maxFixes, so the planned work fits in the night.");
@@ -200,6 +213,7 @@ export function morningFacts(data: ReportData): MorningFacts {
     plugsPulled: data.resilience.drills.length,
     finishedStepsRepeated: data.resilience.effects.finishedRepeated.length,
     inFlightReruns: data.resilience.effects.inFlightReruns.length,
+    handedBack: data.resilience.effects.replays.length,
     wentWrong: data.wentWrong,
     needsYou: data.needsYou.length,
   };
@@ -305,11 +319,15 @@ export function renderMarkdown(data: ReportData): string {
   } else out.push("No rule was judged tonight.", "");
 
   out.push("### Resilience: pulling the plug", "");
-  const reruns = resilience.effects.inFlightReruns;
+  const { inFlightReruns: reruns, replays } = resilience.effects;
+  const steps = (rows: readonly { step: string }[]) => (rows.length ? ` (${rows.map((r) => r.step).join(", ")})` : "");
+  const byJournal = replays.filter((r) => r.by === "journal");
+  const bySaved = replays.filter((r) => r.by === "step-result");
   out.push(
     `- Crew processes: ${resilience.processes} (${plural(resilience.restarts, "restart")}); plugs pulled by drill: ${resilience.drills.length}; unexpected crashes: ${resilience.unexpectedCrashes}.`,
-    `- Step executions: ${resilience.effects.executions}. **Finished steps repeated: ${resilience.effects.finishedRepeated.length}.** Steps cut off mid-way and run again: ${reruns.length}${reruns.length ? ` (${reruns.map((r) => r.step).join(", ")})` : ""}. Results replayed from Omega's journal: ${resilience.replays}.`,
-    `- Source: \`${data.files.effects}\` records every step's start and finish; \`${data.files.drills}\` records every pulled plug.`,
+    `- Step executions: ${resilience.effects.executions}. **Finished steps repeated: ${resilience.effects.finishedRepeated.length}.** Steps cut off mid-way and run again: ${reruns.length}${steps(reruns)}.`,
+    `- Finished steps handed back after a restart instead of running again: ${replays.length}; ${byJournal.length} by Omega's journal${steps(byJournal)}, ${bySaved.length} from the step's saved result${steps(bySaved)}.`,
+    `- Source: \`${data.files.effects}\` records when each step's work starts, when its result is saved, and when a saved result is handed back; \`${data.files.drills}\` records every pulled plug.`,
     "",
   );
   if (resilience.drills.length) {

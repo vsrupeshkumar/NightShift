@@ -1,4 +1,5 @@
-import { readFileSync, existsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { dirname } from "node:path";
 import { CommandSubagentRunner, LocalSandbox, createShellSubagentProfile } from "@future-agi/omega-core";
 
 export type TirionStatus =
@@ -134,6 +135,10 @@ export async function runTirion(request: TirionRequest, runner = new CommandSuba
     timeoutMs,
   });
   const sandbox = new LocalSandbox({ mode: "local", root: request.worktree, inheritEnv: false, secretEnv: [...passEnv], timeoutMs });
+  // Tirion writes its final answer to this file (-o) but does not create folders; a stale answer from a run that was
+  // cut off must not pass for this run's.
+  mkdirSync(dirname(request.answerFile), { recursive: true });
+  rmSync(request.answerFile, { force: true });
   const started = Date.now();
   let attempts = 0;
   for (;;) {

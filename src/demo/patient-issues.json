@@ -1,0 +1,12 @@
+{
+  "note": "Open issues on the example project's main branch, in the shape SonarQube's api/issues/search returns. Only the keyless demo's simulator serves these.",
+  "issues": [
+    { "key": "AZnsDemo01", "rule": "javascript:S1481", "severity": "MINOR", "type": "CODE_SMELL", "component": "patient:src/cart.js", "line": 2, "message": "Remove the declaration of the unused 'currency' variable.", "effort": "5min", "tags": ["unused"], "status": "OPEN", "creationDate": "2026-11-28T09:14:00+0000" },
+    { "key": "AZnsDemo02", "rule": "javascript:S1126", "severity": "MINOR", "type": "CODE_SMELL", "component": "patient:src/discounts.js", "line": 2, "message": "Replace this if-then-else flow by a single return statement.", "effort": "2min", "tags": ["clumsy"], "status": "OPEN", "creationDate": "2026-11-28T09:14:00+0000" },
+    { "key": "AZnsDemo03", "rule": "javascript:S3358", "severity": "MAJOR", "type": "CODE_SMELL", "component": "patient:src/shipping.js", "line": 2, "message": "Extract this nested ternary operation into an independent statement.", "effort": "5min", "tags": ["confusing"], "status": "OPEN", "creationDate": "2026-11-30T16:02:00+0000" },
+    { "key": "AZnsDemo04", "rule": "javascript:S2486", "severity": "MINOR", "type": "CODE_SMELL", "component": "patient:src/settings.js", "line": 9, "message": "Handle this exception or don't catch it at all.", "effort": "15min", "tags": ["error-handling"], "status": "OPEN", "creationDate": "2026-12-02T11:40:00+0000" },
+    { "key": "AZnsDemo05", "rule": "javascript:S3776", "severity": "CRITICAL", "type": "CODE_SMELL", "component": "patient:src/report.js", "line": 1, "message": "Refactor this function to reduce its Cognitive Complexity from 25 to the 15 allowed.", "effort": "15min", "tags": ["brain-overload"], "status": "OPEN", "creationDate": "2026-12-03T08:20:00+0000" },
+    { "key": "AZnsDemo06", "rule": "javascript:S1854", "severity": "MAJOR", "type": "CODE_SMELL", "component": "patient:src/cart.js", "line": 11, "message": "Remove this useless assignment to variable \"count\".", "effort": "15min", "tags": ["unused"], "status": "OPEN", "creationDate": "2026-12-03T08:20:00+0000" },
+    { "key": "AZnsDemo07", "rule": "javascript:S1481", "severity": "MINOR", "type": "CODE_SMELL", "component": "patient:vendor/legacy.js", "line": 2, "message": "Remove the declaration of the unused 'unused' variable.", "effort": "5min", "tags": ["unused"], "status": "OPEN", "creationDate": "2026-10-01T10:00:00+0000" }
+  ]
+}

@@ -6,6 +6,7 @@ import { GitHubClient } from "./github.ts";
 import { runCommand } from "./inspector.ts";
 import { makeRedactor, NightLog } from "./log.ts";
 import { scribeModel } from "./model.ts";
+import { parkingHooks, type ParkSpec } from "./park.ts";
 import { plan as makePlan } from "./planner.ts";
 import { writeReport } from "./report.ts";
 import { SonarClient, type SonarApi } from "./sonar.ts";
@@ -41,6 +42,8 @@ export interface NightOptions {
   readonly night?: string;
   readonly echo?: boolean;
   readonly hooks?: CrewHooks;
+  /** A drill point: the crew parks itself there once, so the supervisor can pull the plug at that exact instant. */
+  readonly park?: ParkSpec;
   /** For tests and the demo: a SonarQube other than the configured URL. */
   readonly sonar?: SonarApi;
 }
@@ -193,7 +196,7 @@ async function shift(options: NightOptions, tookOverFrom: number | null, round: 
         baseTests: night.base?.tests ?? { command: config.checks.test.join(" "), code: 0, passed: true, timedOut: false, durationMs: 0, summary: "unknown", tail: "" },
         gitEnv,
         tirionEnv: vortexEnv(config, options.secrets, env),
-        hooks: options.hooks,
+        hooks: options.hooks ?? (options.park ? parkingHooks(options.park, paths.parked, log) : undefined),
       };
       await work(night, crew, save);
       night.phase = "patrol";
@@ -370,7 +373,12 @@ async function work(night: NightState, crew: Crew, save: () => void): Promise<vo
       save();
       const canRepair = outcome.verdict === "gate-failed" && outcome.newIssues.length > 0 && n < config.budget.maxAttempts && minutesLeft(night) > 0;
       if (!canRepair) break;
-      log.line("Dispatcher", `SonarQube found ${outcome.newIssues.length} new issue${outcome.newIssues.length === 1 ? "" : "s"} in ${label(item.issue)}; sending Tirion back for repair attempt ${n + 1}.`, "repair");
+      const found = outcome.newIssues.map((i) => `${i.rule.split(":").pop()} at ${i.path}${i.line ? `:${i.line}` : ""}`).join(", ");
+      log.line(
+        "Dispatcher",
+        `SonarQube found ${outcome.newIssues.length} new issue${outcome.newIssues.length === 1 ? "" : "s"} in the fix for ${label(item.issue)} (${found}); sending Tirion back for repair attempt ${n + 1}.`,
+        "repair",
+      );
     }
   }
 }
