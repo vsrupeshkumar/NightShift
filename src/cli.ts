@@ -3,14 +3,25 @@
  * Night Shift's command line. Omega's anonymous usage telemetry stays off unless OMEGA_TELEMETRY is set, and that has to
  * be decided before anything loads Omega, so every module that does is imported lazily below.
  */
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ConfigError, loadConfig, type NightShiftConfig, type Secrets } from "./config.ts";
 
-process.env.OMEGA_TELEMETRY ??= "0";
-
 const CLI = fileURLToPath(import.meta.url);
+
+/** True when this file is the program being run, not a module that a test imported. */
+const invokedDirectly = (() => {
+  try {
+    return Boolean(process.argv[1]) && realpathSync(process.argv[1]!) === realpathSync(CLI);
+  } catch {
+    return false;
+  }
+})();
+
+// Secrets can sit in a .env file where the crew is started (see .env.example); values already in the environment win.
+if (invokedDirectly && existsSync(".env")) process.loadEnvFile(".env");
+process.env.OMEGA_TELEMETRY ??= "0";
 const EXIT_USAGE = 2;
 
 const HELP = `Night Shift: a crew of AI agents that works through your SonarQube issues overnight.
@@ -312,18 +323,16 @@ export async function main(argv: readonly string[]): Promise<number> {
       console.error(error.message);
       return EXIT_USAGE;
     }
-    console.error(`night-shift ${command} failed: ${(error as Error).stack ?? String(error)}`);
+    // The message is for people; the stack trace only helps someone debugging Night Shift itself.
+    const detail = process.env.NIGHTSHIFT_DEBUG ? ((error as Error).stack ?? String(error)) : errorText(error);
+    console.error(`night-shift ${command} failed: ${detail}`);
     return 1;
   }
 }
 
-const invokedDirectly = (() => {
-  try {
-    return Boolean(process.argv[1]) && realpathSync(process.argv[1]!) === realpathSync(CLI);
-  } catch {
-    return false;
-  }
-})();
+function errorText(error: unknown): string {
+  return error instanceof Error ? `${error.message}${process.env.NIGHTSHIFT_DEBUG ? "" : " (set NIGHTSHIFT_DEBUG=1 for the stack trace)"}` : String(error);
+}
 
 if (invokedDirectly) {
   const code = await main(process.argv.slice(2));

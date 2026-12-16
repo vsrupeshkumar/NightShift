@@ -176,6 +176,14 @@ export function renderBrief(job: Job, rule: { name: string; description: string 
     for (const found of job.repairOf) lines.push(`- \`${found.rule}\` at \`${found.path}${found.line ? `:${found.line}` : ""}\`: ${found.message}`);
     lines.push("");
   }
+  if (config.tirion.vortex && !config.simulated) {
+    lines.push(
+      "## Check your work with SonarQube",
+      "",
+      `You can reach SonarQube (project \`${config.sonar.projectKey}\`) through Vortex. Use it to read the rule above and, where it can analyze your change, to check that this issue is gone from \`${issue.path}\` and that you brought in no new issue. SonarQube's quality gate on the pull request decides either way.`,
+      "",
+    );
+  }
   lines.push(
     "## The rules for this change",
     "",

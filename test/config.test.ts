@@ -55,6 +55,16 @@ describe("loadConfig", () => {
     }
   });
 
+  test("the example config in the repository loads as it is, for a GitHub night", () => {
+    const example = join(import.meta.dirname, "..", "nightshift.config.example.json");
+    const { config } = loadConfig({ configPath: example, env: {} });
+    assert.equal(config.publish.mode, "github");
+    assert.equal(config.repo.github, "your-org/your-repo");
+    assert.equal(config.repo.githubApiUrl, "https://api.github.com");
+    assert.equal(config.simulated, false);
+    assert.deepEqual(config.checks.setup, ["npm", "ci"]);
+  });
+
   test("an explicit config path must exist; the default may not", () => {
     assert.throws(() => loadConfig({ cwd: tempDir(), configPath: "missing.json", env: {} }), /No config file/);
     assert.throws(() => loadConfig({ cwd: tempDir(), env: {} }), /sonar.projectKey is required/);

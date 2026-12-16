@@ -1,0 +1,27 @@
+{
+  "repo": {
+    "path": "../your-repo",
+    "baseBranch": "main",
+    "remote": "origin",
+    "github": "your-org/your-repo"
+  },
+  "sonar": {
+    "url": "https://sonarcloud.io",
+    "organization": "your-org",
+    "projectKey": "your-org_your-repo"
+  },
+  "night": { "end": "06:30", "patrolMinutes": 20, "patrolUntilEnd": true },
+  "budget": { "riskPoints": 20, "maxFixes": 8, "maxAttempts": 2, "maxPerFile": 1 },
+  "rules": {
+    "types": ["CODE_SMELL", "BUG"],
+    "severities": ["INFO", "MINOR", "MAJOR", "CRITICAL"],
+    "deny": [],
+    "exclude": ["**/node_modules/**", "**/dist/**", "**/build/**", "**/vendor/**", "**/*.min.js"]
+  },
+  "guard": { "maxChangedLines": 40, "maxChangedFiles": 1, "allowOtherFiles": false },
+  "tirion": { "command": "tirion", "access": "workspace", "timeoutSeconds": 900, "vortex": true },
+  "checks": { "setup": ["npm", "ci"], "test": ["npm", "test"], "timeoutSeconds": 900 },
+  "publish": { "mode": "github", "draft": true, "autoMerge": false, "labels": ["night-shift"], "gateTimeoutMinutes": 30, "gatePollSeconds": 30 },
+  "model": "offline",
+  "drill": { "maxDrills": 3, "minMinutes": 25, "maxMinutes": 75, "restartDelaySeconds": 20 }
+}

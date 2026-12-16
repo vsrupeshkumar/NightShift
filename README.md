@@ -1,0 +1,204 @@
+# Night Shift
+
+[![CI](https://github.com/victrvondoom/Night-Shift/actions/workflows/ci.yml/badge.svg)](https://github.com/victrvondoom/Night-Shift/actions/workflows/ci.yml)
+
+**A crew of AI agents that works through your SonarQube issues while you sleep.** Omega runs the crew and keeps its
+place on disk. Tirion makes each fix. SonarQube's quality gate judges every pull request. In the morning, a person
+reads one handover and merges what they like.
+
+Built for the WeMakeDevs hackathon *Night Shift: Build AI agents that work while you sleep*.
+
+## See a whole night in about a minute, with no keys
+
+```bash
+npm ci
+npm run demo         # one night, in under 30 seconds
+npm run demo:plug    # the same night with the plug pulled four times, about 40 seconds
+```
+
+The demo starts a local SonarQube simulator and a scripted Tirion stand-in, then lets the real crew loose on
+[`examples/patient`](examples/patient): a small shop module with seven open SonarQube issues. Everything except
+SonarQube and Tirion is the code a real night runs, including Omega's workflow, git worktrees, the tests, gate polling,
+the trust ledger, crash recovery and the morning report. Nothing leaves your machine.
+
+This is the end of a real `npm run demo:plug` run; long paths are shortened with `…`:
+
+```text
+Demo night 2026-12-16 finished in 35s with phase "done" (exit 0).
+  shipped       S1481 in src/cart.js:2       1 attempt: Local branch night-shift/2026-12-16/S1481-Demo01 passed SonarQube's quality gate (1 line changed; tests green).
+  shipped       S1126 in src/discounts.js:2  1 attempt: Local branch night-shift/2026-12-16/S1126-Demo02 passed SonarQube's quality gate (6 lines changed; tests green).
+  shipped       S3358 in src/shipping.js:2   2 attempts: Local branch night-shift/2026-12-16/S3358-Demo03 passed SonarQube's quality gate (6 lines changed; tests green).
+  rejected      S2486 in src/settings.js:9   1 attempt: Inspector rejected the change: the tests went from green to red (7 passed, 1 failed).
+  Left for people: S3776 in src/report.js (benched), S1481 in vendor/legacy.js (path-excluded), S1854 in src/cart.js (per-file).
+  Crew processes: 5; plugs pulled: 4. From the effects ledger (…/runs/2026-12-16/effects.jsonl):
+    finished steps repeated: 0
+    cut off mid-way and run again: 2 (fix of AZnsDemo02 a1; gate of AZnsDemo03 a1)
+    handed back by Omega's journal instead of running again: 1 (commit of AZnsDemo02 a1)
+    handed back from a step's saved result instead of running again: 1 (publish of AZnsDemo03 a2)
+```
+
+Open the `morning-report.html` it names to read the handover. The demo leaves its fixes on local branches in a
+throwaway repository under `.nightshift/demo/`.
+
+## The crew
+
+| Role | Who | What it does overnight |
+|---|---|---|
+| **Watchman** | Night Shift | Holds the shift: takes the lock, resumes after a crash, patrols open PRs until morning, writes the handover |
+| **Dispatcher** | Night Shift, with Omega memory | Reads open issues from SonarQube and picks tonight's within a risk budget. Leaves out rules the trust ledger has lost faith in |
+| **Fixer** | Tirion, as an Omega subagent | Makes the smallest safe change for one issue in its own git worktree. On a real night it can check its work against SonarQube through Vortex |
+| **Inspector** | Night Shift | Guards the scope: files, lines, protected paths, no test edits. Runs the tests against the base's result. Waits for SonarQube's quality gate on that exact commit |
+| **Scribe** | A model of your choice, or the offline writer | Explains each fix for its reviewer and writes the morning report |
+| **Courier** | Night Shift | Commits, pushes, opens a draft PR with the receipt, and marks it ready only after the gate passes. It never merges |
+| **Supervisor** | Night Shift | Restarts the crew if it dies. In drills, it pulls the plug on purpose |
+
+Every fix goes through the same eight steps of one Omega workflow, each saved to disk before the next begins:
+
+**brief** → **fix** → **inspect** → **explain** → **commit** → **publish** → **gate** → **record**
+
+If SonarQube finds a new issue in the fix, the Dispatcher sends Tirion back with SonarQube's findings, up to
+`budget.maxAttempts` attempts. The repair goes to the same pull request.
+
+## Why a person can trust the night's work
+
+- **It never merges.** Night Shift's GitHub client has no merge call. Its PRs open as drafts and are marked ready only
+  after SonarQube's quality gate passes on the PR's exact head commit. With `publish.autoMerge` (off by default),
+  GitHub merges only once every required check has passed.
+- **Two independent judges.** The tests must be green before the fix and stay green after it; a fix that turns a test
+  red is rejected before anything is pushed. Then SonarQube's quality gate judges the pushed commit, and the Inspector
+  checks it is judging that SHA rather than an older analysis.
+- **Small, in scope, and no tests touched.** By default a fix changes one file and at most 40 lines. It may not edit
+  tests, CI, lockfiles, SonarQube settings or Night Shift's own config. A red base branch means the crew fixes nothing:
+  green tests would prove nothing.
+- **A receipt for every fix,** in the PR body and in `runs/<night>/receipts/`. It shows the issue, Tirion's outcome,
+  the scope, the tests before and after, and the gate.
+- **A trust ledger that learns.** Each rule's record is kept in Omega memory across nights as Beta(1 + good, 1 + bad).
+  When a rule has had at least 3 judged attempts and its trust is below 0.35, it is benched, and its issues wait for a
+  person. A PR that a person closes counts against its rule.
+- **Secrets stay put.** Tirion runs with an allow-list of environment variables. The GitHub token, the SonarQube token
+  (apart from its Vortex copy) and the webhook URLs never reach it. Logs are redacted. A test checks that the GitHub
+  token never reaches disk.
+- **What went wrong comes first.** The morning report uses SBAR (Situation, Background, Assessment, Recommendation),
+  opens with failures and with what needs you, and links each fix to its receipt.
+
+## Pull the plug
+
+Kill the crew at any moment, start it again, and it does not repeat finished work. Three layers make that true, and an
+effects ledger proves it:
+
+1. **Omega's durable journal.** The crew runs each fix as an Omega workflow with a journal on disk
+   (`FileOmegaDurableTaskJournalStore`) and a checkpoint after every step. On restart, `AgentWorkflowRunner.resume()`
+   replays the steps the journal recorded as succeeded and does not run them again.
+2. **Saved step results.** Each step writes its result to disk before it counts as finished. That covers the instant
+   between a step's work and Omega's journal record of it: a step cut off there hands its saved result back instead of
+   running again. Side effects are also idempotent on their own: one commit per attempt, a push of the same SHA, and a
+   lookup for an existing PR before opening one.
+3. **The Scribe's answer is cached.** Omega journals the tool calls inside agent steps, not the model's answer, so the
+   Scribe's answer is saved for each attempt.
+
+`runs/<night>/effects.jsonl` records when each step's work starts, when its result is saved, and when a saved result is
+handed back. `drills.jsonl` records every pulled plug. The demo and the morning report read these files. Any step that
+starts again after it finished counts as **repeated**, and the claim fails.
+
+- `npm run demo:plug` pulls the plug at four chosen moments: mid-fix, right after Omega's journal recorded a commit,
+  mid-gate, and right after a publish saved its result.
+- `night-shift start --drill` does the same on a real night at random times. `--seed <n>` replays a night's drills.
+- `test/pull-the-plug.test.ts` runs the four-drill night in CI, and asserts the ledger's verdict.
+
+## Run it on your own code
+
+You need:
+
+- Node.js 22.18 or later, and git
+- [Tirion](https://tirioncode.com), signed in, with Vortex connected to SonarQube
+- A SonarQube Cloud (or SonarQube Server) project that analyzes your repository and its pull requests
+- A GitHub token for that one repository, with *Contents* and *Pull requests* set to read and write
+
+Then:
+
+```bash
+npm ci
+cp .env.example .env                                     # fill in SONAR_TOKEN and GITHUB_TOKEN
+cp nightshift.config.example.json nightshift.config.json # point it at your repository and project
+npm run doctor                                           # checks tools, tokens and access, and names what is missing
+npm run plan                                             # dry run: what the crew would take tonight, and why it would leave the rest
+npm start -- --until 06:30                               # or --until +6h
+```
+
+`start` runs a supervisor that keeps the crew alive until morning. `night-shift status` shows the current night.
+In the morning, read `runs/<night>/morning-report.html`, or the Slack or Discord message if you set a webhook.
+`night-shift report` rebuilds a report from the saved state.
+
+Exit codes: 0 done, 1 failed, 2 usage or config error, 3 another crew is already on shift.
+
+### Configuration
+
+`nightshift.config.json` overrides the defaults one section at a time, and unknown keys are refused. These are the
+settings you are most likely to change:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `repo.path` | `.` | The repository to work on, relative to the config file |
+| `repo.github` | none | `owner/name`, needed when `publish.mode` is `github` |
+| `repo.githubApiUrl` | `https://api.github.com` | Change it only for GitHub Enterprise Server |
+| `sonar.url`, `sonar.organization`, `sonar.projectKey` | SonarQube Cloud | The project whose issues the crew works on |
+| `night.end` | `06:30` | When the shift ends: `HH:MM`, or `+6h30m` from the start |
+| `night.patrolMinutes` | `20` | How often the Watchman re-checks open PRs after the fixes are done |
+| `budget.riskPoints`, `budget.maxFixes` | `20`, `8` | How much the crew takes on in one night |
+| `budget.maxAttempts` | `2` | Attempts per issue, counting repairs after a failed gate |
+| `rules.types`, `rules.severities`, `rules.allow`, `rules.deny` | code smells and bugs | Which issues are eligible |
+| `rules.benchAfter`, `rules.benchBelow` | `3`, `0.35` | When the trust ledger benches a rule |
+| `guard.maxChangedLines`, `guard.maxChangedFiles` | `40`, `1` | How big a fix may be |
+| `tirion.command`, `tirion.timeoutSeconds`, `tirion.vortex` | `tirion`, `900`, `true` | How Tirion is run |
+| `checks.setup`, `checks.test` | none, `npm test` | How the Inspector prepares the worktree and runs the tests |
+| `publish.mode` | `local` | `github` opens PRs; `local` keeps fixes on local branches |
+| `publish.autoMerge` | `false` | After the gate passes, ask GitHub to merge once every required check passes |
+| `model` | `offline` | The Scribe's model: `offline`, or `<vendor>:<model-id>` with the matching API key |
+
+`SONAR_HOST_URL`, `SONAR_ORGANIZATION`, `SONAR_PROJECT_KEY`, `NIGHTSHIFT_GITHUB_REPO`, `NIGHTSHIFT_REPO_PATH` and
+`NIGHTSHIFT_MODEL` override the file. Secrets come only from the environment: see [`.env.example`](.env.example).
+
+### What a night leaves behind
+
+| Where | What |
+|---|---|
+| `runs/<night>/night-shift.log` | The timestamped human log, one line per thing the crew did |
+| `runs/<night>/events.jsonl` | The same events, machine-readable |
+| `runs/<night>/effects.jsonl`, `drills.jsonl` | The crash-safety ledger and every pulled plug |
+| `runs/<night>/receipts/` | One receipt per attempt |
+| `runs/<night>/morning-report.md`, `.html` | The handover |
+| `.nightshift/` | Working state: night state, Omega journal and checkpoints, saved step results, worktrees, and the trust ledger in Omega memory |
+
+## This repository's own quality gate
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every pull request and every push to `main`. It runs the
+typecheck, every test with coverage (the automated pull-the-plug test among them), and `npm run demo:plug`. When the
+`SONAR_TOKEN` secret is set, it also runs a SonarQube Cloud analysis with `sonar.qualitygate.wait=true`, so a failed
+gate fails the check.
+
+To set it up:
+
+1. Import the repository in SonarQube Cloud.
+2. Check the project key and organization in [`sonar-project.properties`](sonar-project.properties) against the project's
+   Information page.
+3. Turn off Automatic Analysis, so the CI analysis, which carries test coverage, is the one that counts.
+4. Add `SONAR_TOKEN` to the repository's Actions secrets.
+5. Make the CI check required for `main` in branch protection. From then on, nothing merges until SonarQube passes.
+
+```bash
+npm run check      # typecheck and tests
+npm run coverage   # tests with coverage, written to coverage/lcov.info
+```
+
+## Limitations
+
+- A real night needs Tirion, SonarQube and GitHub. The demo and the test suite stand in for all three, and the test
+  suite also runs a night in GitHub mode against a fake GitHub API and a local git remote.
+- The SonarQube token reaches Tirion as `TIRION_VORTEX_TOKEN`, so Tirion can check its work. Give it a token that
+  can see only this project, or set `tirion.vortex` to `false`.
+- The Supervisor kills the crew's whole process group. If the operating system kills only the crew process, a running
+  Tirion can outlive it until `tirion.timeoutSeconds`, and can still write in its worktree until then.
+- Night Shift fixes the issues SonarQube reports on one branch, one file per fix. It does not refactor across files.
+
+More: [architecture](docs/architecture.md) · [demo script](docs/demo-script.md) · [judging map](docs/judging-map.md) ·
+[security](SECURITY.md)
