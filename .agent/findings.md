@@ -1,0 +1,44 @@
+# Findings
+
+- Omega 1.2.0 (`workflow-tool-node-journal.js`): a tool step saves `started`, runs, then saves `succeeded` before it
+  returns. On resume a `succeeded` step is replayed (hooks.replayed) and not run. A `started` record on an idempotent
+  or read-only tool is simply run again and stays `started`. `workflow.step.finished` is emitted after the journal
+  write, and the checkpoint after that. Agent steps are not journaled; only their tool calls are.
+- `npm run coverage` failed with ENOENT until `coverage/` existed; `precoverage` now creates it.
+- Mocking `process.stdout.write` inside a `node --test` file swallows the runner's own reports; capture `console` only.
+- A `tempDir()` created inside a `before` hook registers its cleanup on the first test, deleting it too early; create
+  it in the describe body.
+- The simulator's nested-ternary detector missed nesting in the else branch; fixed and covered.
+- SonarQube rule HTML kept stray spaces around line breaks after stripping tags; fixed.
+- The patrol said "merged by a person" even when auto-merge was on; it now says GitHub may have merged it.
+- SonarSource's S1523 ("code-eval") treats any string literal that starts with `javascript:` as a `javascript:` URL, so
+  every SonarQube rule key written as a literal (`"javascript:S3358"`) was a security hotspot. The demo now builds keys
+  with `ruleKey("S3358")`, and the Tirion stand-in looks its edits up by rule number.
+- S5852 ("slow-regex") flagged 18 regexes; most ran on trusted input, but the test-output, model-answer and report-link
+  ones did not. Each became a linear scan (`numberUnitPairs`, `trimTrailingSlashes`, `between`, `hasNestedTernary`,
+  line-based edits in the stand-in) or a regex that cannot backtrack (`[^<>]` for tags, ` ?\n ?` after spaces collapse).
+- All SonarJS rules that fired on `test/` have scope "Main" in the rule metadata, so SonarQube does not apply them to
+  the files under `sonar.tests`. Only `src/` findings count.
+- typescript-eslint needs TypeScript 5's JS API, and this project builds with TypeScript 7, so the pre-flight runs from
+  a scratch folder with its own `typescript@5.9` rather than as a project dependency.
+- HawkScan (DAST) does not apply: Night Shift is a CLI with no web app to scan, and no `HAWK_API_KEY` is set.
+
+## Real-service checks (2026-12-16)
+
+- SonarQube Cloud serves public projects' issues, rules and quality gates without a token. `SonarSource_sonar-scanner-npm`
+  is public, small and analyzed daily, so `npm run live:plan` uses it for a keyless dry run on live data.
+- Tirion 0.4.0.980 headless result JSON on failure: `{"schema_version":1,"outcome":{"status":"failed"},"exit_code":1,
+  "exit_classification":"failure",…,"model_steps":0,…,"error":"…"}`. `outcome` is an object, not the string the docs
+  suggest. The crew read it as `null`, ignored `error`, and took the raw JSON line for Tirion's answer. Fixed in
+  `outcomeOf` and `runTirion`; replayed from `test/fixtures/`.
+- With no model provider, Tirion exits 1 with `model_steps: 0`. The crew classified that as `stopped_short`, which is a
+  verdict on the issue, so a setup problem would have lowered rules' trust and could bench them. It is now `no_model`, an
+  infrastructure error: no trust change, and the night stops taking fixes instead of failing each one.
+- `night-shift doctor` passed Tirion with no provider set up. It now reads `tirion auth status --json` and fails until a
+  provider has a credential.
+- Tirion's providers do not read `ANTHROPIC_API_KEY` and the like by themselves: `auth status` shows no `env_var` until a
+  provider profile names one, or a key is stored with `tirion auth set <provider>`, or `tirion` setup is run once.
+  `--build-provider-profile` and `--build-base-model` pick the Fixer's profile and model per run (via `tirion.args`).
+- Tirion sends usage data to `events.sonardata.io` by default; this session's network blocked it with no effect on the run.
+- Network secrets cannot be saved for Anthropic's hosts; a Claude API key could only go in an environment variable. The
+  user declined to provide a model key, so no real fix was run.

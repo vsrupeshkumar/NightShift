@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Typecheck, tests, pull-the-plug, SonarQube
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Set in Settings → Secrets → Actions. Pull requests from forks get no secrets, so they skip the scan.
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      OMEGA_TELEMETRY: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # SonarQube needs the full history to tell new code from old.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.x
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+
+      # Every test, the automated pull-the-plug test among them, with coverage written to coverage/lcov.info.
+      - run: npm run coverage
+
+      # The keyless demo with four SIGKILLs, in the job log for anyone to read. It fails the job if a finished step ran twice.
+      - run: npm run demo:plug
+
+      - name: SonarQube Cloud analysis and quality gate
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@v8.5.1
+        with:
+          # Wait for the quality gate and fail this job when it fails, so a required CI check blocks the merge.
+          args: -Dsonar.qualitygate.wait=true

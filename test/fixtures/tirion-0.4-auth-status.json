@@ -1,0 +1,69 @@
+{
+ "schema": 1,
+ "command": "auth.status",
+ "data": {
+  "slot": "primary",
+  "statuses": [
+   {
+    "provider": "anthropic",
+    "section": "anthropic",
+    "profile": null,
+    "env_var": "",
+    "env_set": false,
+    "fallback_env_var": null,
+    "fallback_env_set": false,
+    "fallback_env_vars": [],
+    "stored_scopes": [],
+    "credentials_json_env_set": false,
+    "oauth": false,
+    "oauth_login_hint": null,
+    "oauth_configured": false,
+    "oauth_token": null,
+    "status": "not_configured",
+    "effective_source": null,
+    "shadowed_sources": [],
+    "file_backed": false
+   },
+   {
+    "provider": "openrouter",
+    "section": "openrouter",
+    "profile": null,
+    "env_var": "",
+    "env_set": false,
+    "fallback_env_var": null,
+    "fallback_env_set": false,
+    "fallback_env_vars": [],
+    "stored_scopes": [],
+    "credentials_json_env_set": false,
+    "oauth": false,
+    "oauth_login_hint": null,
+    "oauth_configured": false,
+    "oauth_token": null,
+    "status": "not_configured",
+    "effective_source": null,
+    "shadowed_sources": [],
+    "file_backed": false
+   },
+   {
+    "provider": "ollama",
+    "section": "ollama",
+    "profile": null,
+    "env_var": "",
+    "env_set": false,
+    "fallback_env_var": null,
+    "fallback_env_set": false,
+    "fallback_env_vars": [],
+    "stored_scopes": [],
+    "credentials_json_env_set": false,
+    "oauth": false,
+    "oauth_login_hint": null,
+    "oauth_configured": false,
+    "oauth_token": null,
+    "status": "disabled",
+    "effective_source": null,
+    "shadowed_sources": [],
+    "file_backed": false
+   }
+  ]
+ }
+}

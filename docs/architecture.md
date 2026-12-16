@@ -1,113 +1,110 @@
 # Architecture
 
-Three CloudFormation stacks plus the demo workload. Every arrow below is a real integration in the account; the names are the resources' names.
+Night Shift is a Node.js 22 command-line program written in TypeScript, which Node runs directly. It uses two packages
+from Future AGI's Omega: `@future-agi/omega-core` for workflows, the durable journal, model providers and subagents,
+and `@future-agi/omega-memory` for the trust ledger. Its only other dependency at run time is git.
 
-## The system
+## Processes
 
-```mermaid
-flowchart LR
-  subgraph patient["Demo workload (beacon-demo-infra)"]
-    APP["Fargate app<br/>beacon-demo-webapp"] --> RDS[("RDS PostgreSQL")]
-    APP --> LOGS["CloudWatch Logs<br/>/ecs/beacon-demo"]
-    LOGS --> ALARM["Alarm<br/>beacon-demo-infra-errors"]
-  end
-
-  subgraph base["Base stack (beacon)"]
-    ALARM -->|EventBridge| TRIAGE["Lambda · triage<br/>Cordon + Nova 2 Lite"]
-    TRIAGE --> BR["Bedrock<br/>Nova 2 Lite · Nova 2 Embeddings"]
-    TRIAGE --> SNS["SNS<br/>page / not-woken email"]
-  end
-
-  subgraph rem["Remediation stack (beacon-remediation)"]
-    CT["CloudTrail → EventBridge"] --> LEDGER["Lambda · changes"] --> CHG[("DynamoDB<br/>changes")]
-    TRIAGE --> INC[("DynamoDB<br/>incidents")]
-    TRIAGE -.contract match.-> SFN["Step Functions<br/>beacon-remediate"]
-    SFN --> REMED["Lambda · remediate<br/>write-only role"]
-    REMED --> APPR[("approvals")]
-    REMED --> CONTR[("contracts")]
-    REMED -->|"AuthorizeSecurityGroupIngress<br/>UpdateService (tag-scoped)"| APP
-    REMED -->|verify| ALARM
-  end
-
-  subgraph console["Console stack (beacon-console)"]
-    S3["S3 bucket<br/>Night Board build"] --> EDGE["CloudFront, or the<br/>static_site Lambda URL (HTTPS)"] --> YOU(("you, 3 AM"))
-    YOU <-->|"full duplex · tools on one socket"| AAI["AssemblyAI Voice Agent API<br/>Universal-3 Pro · turn detection · TTS"]
-    YOU -->|"POST /tools/name (transcript)"| VOICE["Lambda · voice-turn<br/>tools + consent · Strands cascade"]
-    VOICE --> BR
-    VOICE -->|dry run via| REMED
-    VOICE -->|approval record + attestation| APPR
-    VOICE --> SFN
-    VOICE --> POLLY["Polly + Transcribe<br/>(AWS cascade)"]
-    VOICE -->|"GET /recordings/id"| AAI
-    YOU --> DASH["Lambda · dashboard<br/>read-only, redacted"] --> INC
-  end
-
-  subgraph phone["Where the engineer actually is"]
-    TG(("Telegram<br/>page · voice note")) -->|"webhook (secret + allowlist)"| VOICE
-    VOICE -->|"pre-recorded STT · word confidence"| AAIP["AssemblyAI /v2/transcript"]
-    TRIAGE -->|"page with Talk · Fix 1 · Ack"| TG
-    VOICE -->|"open_fix_pr: branch + PR"| GH["GitHub<br/>infrastructure repo"]
-  end
+```text
+night-shift start
+└── Supervisor (src/supervisor.ts)           restarts the crew if it dies; pulls the plug in drills
+    └── crew process: start --worker         its own process group, so a drill's SIGKILL takes all of it
+        ├── git, and the project's tests     run by the Inspector in a worktree
+        └── Tirion                           an Omega subagent: CommandSubagentRunner in a LocalSandbox
 ```
 
-## One incident, end to end
+The Supervisor gives each crew process the night's id, so a restarted crew resumes the same night and never starts a
+second one. A crew holds `.nightshift/crew.lock`, and a restart takes the lock over once its holder's pid is gone. If the
+crew exits unexpectedly more than five times in 30 minutes, the Supervisor gives up rather than loop all night.
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant CW as CloudWatch
-  participant T as triage Lambda
-  participant B as Bedrock (Nova 2)
-  participant D as DynamoDB
-  participant U as Engineer (browser)
-  participant V as voice-turn Lambda
-  participant R as remediate Lambda (write-only role)
-  participant S as Step Functions
+## A night
 
-  CW->>T: alarm ALARM (EventBridge)
-  T->>T: SG drift vs golden snapshot · CloudTrail ledger
-  T->>B: reduced logs → RCA (STATUS, SUMMARY, EVIDENCE, BEACON_JSON)
-  T->>D: incident (awaiting_engineer) + page via SNS
-  U->>V: "can you fix it?"
-  V->>R: dryrun(sg.restore_ingress, exact params)
-  R-->>V: DryRunOperation · blast radius · role
-  V-->>U: proposal read aloud + "say: approve fix 1"
-  U->>V: "approve fix 1" (raw transcript)
-  V->>D: approval record (quotes the transcript)
-  V->>S: start execution
-  S->>R: DryRun → RequireApproval → Execute (consume record, once)
-  R->>CW: wait 30 s · Verify ×6: alarm OK after fix · metric 0 · rule present
-  S-->>D: resolved (or escalated → SNS page)
-  V-->>U: "handle this myself next time?" → read-back → "grant contract for 7 days"
-  V->>D: Sleep Contract (alarm + action + resources + TTL + uses + quote)
-  Note over CW,S: Next time the same alarm fires, triage matches the contract and runs the same loop with source=contract. Nobody is woken.
-```
+`runNight` (src/night.ts) moves through a sequence of phases, saving `state.json` after every change:
 
-## The verified remediation loop
+1. **planning**: resolve the base commit (the remote's branch after a fetch), run the tests on it (a red base stops
+   the night), read open issues from SonarQube, and let the planner (src/planner.ts) pick tonight's within the risk
+   budget, the per-file cap and the trust ledger's bench.
+2. **working**: one Omega workflow run per attempt per issue (src/workflow.ts). If the gate fails, a repair attempt
+   follows, while attempts and time remain.
+3. **patrol**: until `night.end`, re-check gates still pending, notice PRs that people merged or closed, and ask
+   SonarQube whether merged fixes are gone from the main branch.
+4. **reporting**: the Scribe writes the SBAR handover (src/report.ts, src/report-html.ts), which can be delivered to
+   Slack or Discord (src/deliver.ts).
+5. **done**.
 
-```mermaid
-stateDiagram-v2
-  [*] --> DryRun
-  DryRun --> RequireApproval: ok
-  DryRun --> Escalate: refused
-  RequireApproval --> Execute: approval record matches action + params hash
-  RequireApproval --> Escalate: no record
-  Execute --> Wait30
-  Wait30 --> Verify
-  Verify --> Resolve: alarm OK after execute ∧ metric 0 ∧ post-condition
-  Verify --> Wait30: attempt < 6
-  Verify --> Escalate: attempt = 6
-  Resolve --> [*]
-  Escalate --> [*]: page a human (SNS)
-```
+## One attempt: an Omega workflow
 
-## Trust boundaries
+`buildFixWorkflow` defines the workflow with `defineWorkflow`, and `AgentWorkflowRunner` runs it with an `OmegaRuntime`
+and a journal in `FileOmegaDurableTaskJournalStore`:
 
-| Role | May | May not |
+| Step | Kind | Actor | Does |
+|---|---|---|---|
+| brief | `toolStep` | Dispatcher | Writes Tirion's brief: the issue, the code around it, the rule, what SonarQube found last time, and the limits |
+| fix | `toolStep` | Fixer | Resets the worktree to the attempt's start commit, then runs Tirion headless (`--prompt-permission-mode fail-on-ask --format result-json`) with an allow-listed environment |
+| inspect | `toolStep` | Inspector | Scope guard, then the tests, compared with the base's result |
+| explain | `agentStep` | Scribe | Explains the change for the reviewer, through the configured model or the offline writer |
+| commit | `toolStep` | Courier | One commit per attempt, with `Night-Shift-Run` and `Night-Shift-Issue` trailers |
+| publish | `toolStep` | Courier | Pushes, then opens or updates the draft PR. Local mode keeps the branch local |
+| gate | `toolStep`, read-only | Inspector | Polls SonarQube's quality gate for that PR or branch until it is judged at the expected SHA |
+| record | `toolStep` | Dispatcher, Courier | Writes the receipt, records the verdict in the trust ledger, and marks the PR ready (and turns on auto-merge, when that is enabled) only if the gate passed |
+
+Every tool is annotated `idempotent`, and `gate` is also `readOnly`. The runner writes a checkpoint after each step,
+and a restart calls `AgentWorkflowRunner.resume()` with the last checkpoint.
+
+## Crash safety, step by step
+
+Reading Omega 1.2.0's source shows what the journal guarantees. `runWorkflowToolNodeJournaled` saves a `started`
+record, runs the tool, and saves `succeeded` before it returns. On resume, a step with a `succeeded` record is replayed
+from the journal, and the tool does not run again. A step whose record is still `started` belongs to a tool that is
+idempotent or read-only, so Omega simply runs it again, and that leaves a window: the work is done, but the journal
+does not know it yet. Agent steps are not journaled at all; only the tool calls inside them are.
+
+Night Shift closes those windows with two more layers:
+
+| The plug is pulled… | What happens on restart | Proven by |
 |---|---|---|
-| triage (`beacon-*`) | read logs/metrics/alarms, Bedrock, write incidents, start the state machine | any EC2/ECS/RDS write |
-| voice-turn | everything the engineer can see, invoke `remediate` for dry runs, write approval records, start the state machine, STS for the mic | any EC2/ECS/RDS write |
-| dashboard | read tables (redacted), revoke a contract | anything else |
-| remediator | `ec2:AuthorizeSecurityGroupIngress` and `ecs:UpdateService` on resources tagged `beacon:remediable=true` (+ the untaggable `security-group-rule/*`), verify reads | anything else |
+| while a step's work is running | The step runs again from the start. It is idempotent: the fix resets its worktree, a commit is made only once, the push is of the same SHA, and an existing PR is looked up before a new one is opened | drill 1 (mid-fix), drill 3 (mid-gate) |
+| after the work, before its result is saved | The same as above | `--park-at work:<step>` |
+| after the result is saved, before Omega's journal records it | The saved result in `steps/<key>-a<n>/<step>.json` is handed back; the work does not run again | drill 4 (`saved:publish`) |
+| after Omega's journal records the step, before the checkpoint | Omega replays the step from its journal; the work does not run again | drill 2 (`journaled:commit`) |
+| after the Scribe answered, during its agent step | The Scribe's saved answer for the attempt, keyed by a hash of the messages, is handed back | the same saved-result mechanism as the tool steps; no drill stops exactly there |
 
-`tests/test_template_safety.py` parses the templates and fails if this table stops being true.
+`effects.jsonl` gets a `start` line when a step's work begins, a `finish` line when its result is saved, and a
+`replay` line (`by: journal` or `by: step-result`) when a finished step is handed back. `effectStats` (src/state.ts)
+reads the lines in order for each run and step:
+
+- a `start` after the step finished means a **finished step was repeated**. This is the claim that must stay at 0;
+- a `start` while an earlier `start` is still open means a **cut-off step was run again**, which is expected and safe.
+
+`--park-at <point>:<step>` lets a drill stop a crew at an exact instant (`work`, `saved` or `journaled`) so the
+Supervisor can pull the plug there. The demo's four drill plans live in `DEMO_DRILLS` (src/demo/demo.ts).
+
+## Trust
+
+`TrustLedger` (src/trust.ts) stores verdicts in Omega's `FileMemoryStore`, so the ledger outlives any one night. A
+rule's trust is the mean of Beta(1 + good, 1 + bad) over each issue's latest verdict. It is shown in the report with
+an 80% range. The planner benches a rule after `rules.benchAfter` judged attempts with trust below `rules.benchBelow`.
+
+## Modules
+
+| File | Role |
+|---|---|
+| `cli.ts` | Commands, flags, exit codes; loads `.env` when run as a program |
+| `config.ts` | Defaults, the config file, environment overrides, validation, secrets, Vortex variables |
+| `supervisor.ts` | The crew's parent: restarts, drills, crash-loop limit |
+| `night.ts` | The night's phases, the work loop, repairs, the patrol |
+| `workflow.ts` | The eight-step Omega workflow, saved step results, the Scribe's cached answers |
+| `planner.ts` | Which issues tonight, and why the rest wait |
+| `tirion.ts` | Tirion's arguments, environment allow-list, exit-code meaning, result parsing |
+| `inspector.ts` | Scope guard and test runs |
+| `git.ts` | Worktrees, commit-once, push, diffs |
+| `github.ts` | Pull requests, labels, ready for review, auto-merge. It has no merge call |
+| `sonar.ts` | SonarQube Web API: issues, rules, gates for a branch or PR, issue states |
+| `trust.ts` | The trust ledger on Omega memory |
+| `model.ts` | The Scribe: a model through Omega's provider registry, with the offline writer as a fallback |
+| `report.ts`, `report-html.ts`, `receipt.ts` | The handover, its HTML one-pager, receipts and PR bodies |
+| `state.ts` | Night state, file layout, the lock, the effects and drills ledgers |
+| `park.ts` | Drill points for `--park-at` |
+| `deliver.ts`, `log.ts`, `doctor.ts`, `util.ts` | Webhooks, the night log, setup checks, helpers |
+| `demo/` | The SonarQube simulator, the scripted Tirion stand-in and the demo runner |

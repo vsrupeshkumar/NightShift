@@ -1,346 +1,246 @@
 # Night Shift
 
-> **Hackathon build: the one-incident proof.** A NetworkPolicy change breaks app→DB connectivity; Night Shift correlates change and symptoms with **Pathway** over **NATS**, researches the mechanism with **Tavily**, explains it through **Bifrost**, briefs you with **OmniDimension**, and fixes it only after your typed approval, then verifies recovery independently. Start here: [`docs/HACKATHON.md`](docs/HACKATHON.md) (`make demo-up && make demo-trigger`, open `#workspace`).
+[![CI](https://github.com/victrvondoom/Night-Shift/actions/workflows/ci.yml/badge.svg)](https://github.com/victrvondoom/Night-Shift/actions/workflows/ci.yml)
 
+**A crew of AI agents that works through your SonarQube issues while you sleep.** Omega runs the crew and keeps its
+place on disk. Tirion makes each fix. SonarQube's quality gate judges every pull request. In the morning, a person
+reads one handover and merges what they like.
 
-<p align="center">
-  <img src="docs/assets/nightshift-hero.jpg" alt="Night Shift Hero Console" width="100%" />
-</p>
+Built for the WeMakeDevs hackathon *Night Shift: Build AI agents that work while you sleep*.
 
-> ### 🌙 The 2 AM page, fixed with your voice.
-> **Night Shift is a voice assistant for engineers on call.**  
-> When a system breaks at 2 AM, you talk to it through OmniDimension voice AI. It explains what went wrong, suggests one safe fix, and waits for your clear approval before touching anything. Then it applies the fix, checks that everything truly recovered, and writes the report. **Interrupt it and it stops.**
+## See a whole night in about a minute, with no keys
 
-<p align="center">
-  <img src="docs/assets/nightshift-metrics.png" alt="Night Shift Analytics and Recovery Metrics" width="100%" />
-</p>
-
----
-
-## 💡 Why Night Shift?
-
-At 2:00 AM, sleep inertia degrades cognitive function by up to 50%. Reading through hundreds of lines of stack traces, correlating Prometheus alerts, and running high-privilege `kubectl` commands in production while half-asleep causes outages to escalate.
-
-**Night Shift turns incident triage into a calm, guided voice conversation:**
-
-1. **You wake up and talk.** Connect directly from your browser or phone via real-time duplex voice powered by OmniDimension Voice AI.
-2. **Deterministic triage first.** Night Shift correlates Prometheus alerts, Kubernetes audit events, Loki logs, and cluster change ledgers.
-3. **One safe fix proposed.** It never hallucinates or generates freeform shell scripts. It selects exactly one allowlisted remediation, validates it against Open Policy Agent (OPA), and runs a server-side dry run.
-4. **Strict human consent.** The agent reads back the exact action and blast radius. It requires an unequivocal approval (`approve fix 1`). A spoken sentence queues the intent; a typed confirmation seals the cryptographic consent certificate.
-5. **Interrupt to abort.** Any voice interruption ("stop", "wait", "hold on") immediately halts execution and revokes the proposal.
-6. **Tri-factor recovery verification.** Night Shift refuses to mark an incident resolved until Prometheus, the Kubernetes API, and the service health check all independently confirm recovery.
-7. **Sleep Contracts.** "Nobody woken the second time." The agent issues postmortems and grants temporary Sleep Contracts so identical recurring pages are remediated safely without waking you up again.
-
----
-
-## 🏛️ System Architecture
-
-Night Shift runs entirely on Kubernetes with zero proprietary cloud lock-in.
-
-```mermaid
-flowchart TD
-    subgraph Observability["Cluster Telemetry & Detection"]
-        PROM["Prometheus Rule"] --> ALERTMGR["Alertmanager"]
-        ALERTMGR -->|"POST /alerts"| NATS["NATS JetStream"]
-        K8S_AUDIT["K8s Audit Webhook"] -->|"POST /k8s/audit"| NATS
-        GH_HOOK["GitHub Webhooks"] -->|"POST /github/events"| NATS
-    end
-
-    subgraph Core["Night Shift Backend Core"]
-        NATS --> WORKER["Temporal Worker - beacon.worker"]
-        API["FastAPI Backend - beacon.server"]
-        PG[("PostgreSQL Database")]
-        VAULT[("HashiCorp Vault")]
-        MINIO[("MinIO Storage")]
-        
-        API <--> PG
-        WORKER <--> PG
-        WORKER --> MINIO
-        API --> VAULT
-    end
-
-    subgraph VoiceAI["OmniDimension Voice AI Platform"]
-        OMNIDIM["OmniDimension Voice Agent - WebRTC and Telephony"]
-        STT["Deepgram STT"]
-        LLM["Deterministic Tool LLM"]
-        TTS["ElevenLabs TTS"]
-        OMNIDIM --- STT
-        OMNIDIM --- LLM
-        OMNIDIM --- TTS
-    end
-
-    subgraph UI["Engineer Interface"]
-        BROWSER["Web Console - React + Vite Night Board"]
-        AUDIO["Duplex WebRTC Voice"]
-    end
-
-    subgraph Safety["Guarded Execution Engine"]
-        OPA["Open Policy Agent - remediation.rego"]
-        GOLDEN["Golden NetworkPolicy Snapshot"]
-        ALLOWLIST["Allowlisted Actions Registry"]
-        K8S_API["Kubernetes API Server"]
-    end
-
-    %% Connections
-    BROWSER <-->|"WebRTC Stream"| OMNIDIM
-    OMNIDIM <-->|"Tool Calls /voice/omnidim/tools/*"| API
-    BROWSER <-->|"REST & Polling"| API
-    API -->|"Initiate Workflow"| WORKER
-    WORKER -->|"Evaluate Policy"| OPA
-    WORKER -->|"Validate Snapshot"| GOLDEN
-    WORKER -->|"Strict Schema"| ALLOWLIST
-    ALLOWLIST -->|"Write-Only RBAC"| K8S_API
-    WORKER -->|"Verify Tri-Factor"| PROM
+```bash
+npm ci
+npm run demo         # one night, in under 30 seconds
+npm run demo:plug    # the same night with the plug pulled four times, about 40 seconds
 ```
 
-### Core Architecture Components
+The demo starts a local SonarQube simulator and a scripted Tirion stand-in, then lets the real crew loose on
+[`examples/patient`](examples/patient): a small shop module with seven open SonarQube issues. Everything except
+SonarQube and Tirion is the code a real night runs, including Omega's workflow, git worktrees, the tests, gate polling,
+the trust ledger, crash recovery and the morning report. Nothing leaves your machine.
 
-| Domain | Technology | Purpose |
+This is the end of a real `npm run demo:plug` run; long paths are shortened with `…`:
+
+```text
+Demo night 2026-12-16 finished in 35s with phase "done" (exit 0).
+  shipped       S1481 in src/cart.js:2       1 attempt: Local branch night-shift/2026-12-16/S1481-Demo01 passed SonarQube's quality gate (1 line changed; tests green).
+  shipped       S1126 in src/discounts.js:2  1 attempt: Local branch night-shift/2026-12-16/S1126-Demo02 passed SonarQube's quality gate (6 lines changed; tests green).
+  shipped       S3358 in src/shipping.js:2   2 attempts: Local branch night-shift/2026-12-16/S3358-Demo03 passed SonarQube's quality gate (6 lines changed; tests green).
+  rejected      S2486 in src/settings.js:9   1 attempt: Inspector rejected the change: the tests went from green to red (7 passed, 1 failed).
+  Left for people: S3776 in src/report.js (benched), S1481 in vendor/legacy.js (path-excluded), S1854 in src/cart.js (per-file).
+  Crew processes: 5; plugs pulled: 4. From the effects ledger (…/runs/2026-12-16/effects.jsonl):
+    finished steps repeated: 0
+    cut off mid-way and run again: 2 (fix of AZnsDemo02 a1; gate of AZnsDemo03 a1)
+    handed back by Omega's journal instead of running again: 1 (commit of AZnsDemo02 a1)
+    handed back from a step's saved result instead of running again: 1 (publish of AZnsDemo03 a2)
+```
+
+Open the `morning-report.html` it names to read the handover. The demo leaves its fixes on local branches in a
+throwaway repository under `.nightshift/demo/`.
+
+## See tonight's plan on live SonarQube data, with no keys
+
+```bash
+npm ci
+npm run live:plan
+```
+
+This clones SonarSource's own [`sonar-scanner-npm`](https://github.com/SonarSource/sonar-scanner-npm), fetches its
+`master`, reads its open issues from SonarQube Cloud as they are right now (a public project needs no token), and
+prints what the crew would take tonight and why it would leave the rest. Nothing is changed. On 2026-12-16 it read 4
+open issues on `master` at `84a3712` and picked 3:
+
+```text
+Dry run against origin/master (84a3712): 4 open issues in SonarSource_sonar-scanner-npm. Nothing is changed.
+
+Tonight the crew would take 3, for 6 of 20 risk points:
+   1. typescript:S7503 in src/scanner-engine.ts:124 [MINOR] risk 2, trust 0.50
+   …
+It would leave 1:
+  - typescript:S7503 in src/file.ts:140: another fix in src/file.ts comes first (at most 1 per file a night, so PRs do not conflict)
+```
+
+The same client reads the quality gate the crew waits on before anything merges. Pointed at that project's last three
+pull requests, it read OK for each, at the commit each one was analyzed at, and ERROR on `master`, as SonarQube Cloud
+showed them.
+
+## The crew
+
+| Role | Who | What it does overnight |
 |---|---|---|
-| **Voice Interface** | **OmniDimension Voice AI** | Full-duplex WebRTC streaming, custom tool function calling, low-latency STT/TTS, and live interruption detection. |
-| **API & Ingestion** | **FastAPI** (`beacon.server`) | Ingestion of Prometheus alerts, Kubernetes audit logs, OmniDimension webhooks, and REST console endpoints. |
-| **Execution Engine** | **Temporal** + Python Worker | Durable, retryable remediation workflows that guarantee idempotent execution and multi-stage verification. |
-| **Policy & Safety** | **Open Policy Agent (OPA)** | Evaluates `policy/remediation.rego` before dry runs and executions. Zero approval from OPA = zero cluster mutation. |
-| **Event Bus & Storage** | **NATS JetStream** + **PostgreSQL** | High-throughput event delivery and persistent ledger tracking cluster changes and historical approvals. |
-| **Audit & Storage** | **MinIO S3** | Durable cold storage for signed consent certificates, execution transcripts, and incident postmortem reports. |
-| **Security & Secrets** | **HashiCorp Vault** + **K8s RBAC** | Segregation of duties: API service account is strictly read-only; worker service account is scoped strictly to remediable resources. |
-| **Frontend Console** | **React 18 + Vite + Tailwind** | "Night Board" real-time incident HUD, audio telemetry, live duplex calling, and manual confirmation gateway. |
+| **Watchman** | Night Shift | Holds the shift: takes the lock, resumes after a crash, patrols open PRs until morning, writes the handover |
+| **Dispatcher** | Night Shift, with Omega memory | Reads open issues from SonarQube and picks tonight's within a risk budget. Leaves out rules the trust ledger has lost faith in |
+| **Fixer** | Tirion, as an Omega subagent | Makes the smallest safe change for one issue in its own git worktree. On a real night it can check its work against SonarQube through Vortex |
+| **Inspector** | Night Shift | Guards the scope: files, lines, protected paths, no test edits. Runs the tests against the base's result. Waits for SonarQube's quality gate on that exact commit |
+| **Scribe** | A model of your choice, or the offline writer | Explains each fix for its reviewer and writes the morning report |
+| **Courier** | Night Shift | Commits, pushes, opens a draft PR with the receipt, and marks it ready only after the gate passes. It never merges |
+| **Supervisor** | Night Shift | Restarts the crew if it dies. In drills, it pulls the plug on purpose |
 
----
+Every fix goes through the same eight steps of one Omega workflow, each saved to disk before the next begins:
 
-## ⚡ 2 AM Incident Lifecycle
+**brief** → **fix** → **inspect** → **explain** → **commit** → **publish** → **gate** → **record**
 
-Here is how an incident unfolds from the moment a pod crashes to the signed recovery certificate:
+If SonarQube finds a new issue in the fix, the Dispatcher sends Tirion back with SonarQube's findings, up to
+`budget.maxAttempts` attempts. The repair goes to the same pull request.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Engineer as Engineer (Browser or Phone)
-    participant OmniDimension as OmniDimension Voice AI
-    participant API as Night Shift API
-    participant Worker as Temporal Orchestrator
-    participant OPA as Open Policy Agent
-    participant K8s as Kubernetes Cluster
-    participant Prom as Prometheus
+## Why a person can trust the night's work
 
-    Note over K8s,Prom: 02:14:10 AM - NetworkPolicy or Deploy drift occurs
-    Prom->>API: Fire Alert (e.g., DemoDbErrors)
-    API->>Worker: Triage alert and correlate with K8s Audit Ledger
-    Worker->>Worker: Formulate deterministic RCA and select 1 Allowlisted Action
+- **It never merges.** Night Shift's GitHub client has no merge call. Its PRs open as drafts and are marked ready only
+  after SonarQube's quality gate passes on the PR's exact head commit. With `publish.autoMerge` (off by default),
+  GitHub merges only once every required check has passed.
+- **Two independent judges.** The tests must be green before the fix and stay green after it; a fix that turns a test
+  red is rejected before anything is pushed. Then SonarQube's quality gate judges the pushed commit, and the Inspector
+  checks it is judging that SHA rather than an older analysis.
+- **Small, in scope, and no tests touched.** By default a fix changes one file and at most 40 lines. It may not edit
+  tests, CI, lockfiles, SonarQube settings or Night Shift's own config. A red base branch means the crew fixes nothing:
+  green tests would prove nothing.
+- **A receipt for every fix,** in the PR body and in `runs/<night>/receipts/`. It shows the issue, Tirion's outcome,
+  the scope, the tests before and after, and the gate.
+- **A trust ledger that learns.** Each rule's record is kept in Omega memory across nights as Beta(1 + good, 1 + bad).
+  When a rule has had at least 3 judged attempts and its trust is below 0.35, it is benched, and its issues wait for a
+  person. A PR that a person closes counts against its rule.
+- **Secrets stay put.** Tirion runs with an allow-list of environment variables. The GitHub token, the SonarQube token
+  (apart from its Vortex copy) and the webhook URLs never reach it. Logs are redacted. A test checks that the GitHub
+  token never reaches disk.
+- **What went wrong comes first.** The morning report uses SBAR (Situation, Background, Assessment, Recommendation),
+  opens with failures and with what needs you, and links each fix to its receipt.
 
-    Note over Engineer,OmniDimension: 02:14:30 AM - Voice Session Initiated
-    Engineer->>OmniDimension: "Night Shift, what happened?"
-    OmniDimension->>API: POST /voice/omnidim/tools/get_incident_summary
-    API-->>OmniDimension: "Database connection dropped. Ingress rule was deleted by user admin."
-    OmniDimension-->>Engineer: Speaks root cause and proposes single fix: "Restore missing ingress rule."
-    
-    alt Engineer Interrupts
-        Engineer->>OmniDimension: "Wait, stop!"
-        OmniDimension->>API: POST /voice/omnidim/tools/cancel_proposal
-        API-->>Engineer: Proposal withdrawn immediately. Zero changes made.
-    else Engineer Approves
-        Engineer->>OmniDimension: "Approve fix 1"
-        OmniDimension->>API: POST /voice/omnidim/tools/request_approval
-        Note over API: Proposal held. Spoken voice alone cannot mutate production!
-        Engineer->>API: Types exact confirmation phrase into Console
-        API->>Worker: Trigger Remediation Workflow
-        
-        Worker->>OPA: Validate action against policy/remediation.rego
-        OPA-->>Worker: Approved (matches golden snapshot)
-        
-        Worker->>K8s: Execute allowlisted action (patch NetworkPolicy)
-        
-        loop Tri-Factor Verification (Wait up to 60s)
-            Worker->>Prom: Check alert resolved and error rate is zero
-            Worker->>K8s: Verify pod health and endpoints active
-            Worker->>K8s: Probe application health endpoint
-        end
+## Pull the plug
 
-        Worker->>API: Issue Consent Certificate and Postmortem
-        API-->>OmniDimension: "Cluster fully verified. 39s MTTR. Go back to sleep."
-        OmniDimension-->>Engineer: Speaks confirmation. Call ends.
-    end
-```
+Kill the crew at any moment, start it again, and it does not repeat finished work. Three layers make that true, and an
+effects ledger proves it:
 
----
+1. **Omega's durable journal.** The crew runs each fix as an Omega workflow with a journal on disk
+   (`FileOmegaDurableTaskJournalStore`) and a checkpoint after every step. On restart, `AgentWorkflowRunner.resume()`
+   replays the steps the journal recorded as succeeded and does not run them again.
+2. **Saved step results.** Each step writes its result to disk before it counts as finished. That covers the instant
+   between a step's work and Omega's journal record of it: a step cut off there hands its saved result back instead of
+   running again. Side effects are also idempotent on their own: one commit per attempt, a push of the same SHA, and a
+   lookup for an existing PR before opening one.
+3. **The Scribe's answer is cached.** Omega journals the tool calls inside agent steps, not the model's answer, so the
+   Scribe's answer is saved for each attempt.
 
-## 🔒 Safety Architecture & State Machine
+`runs/<night>/effects.jsonl` records when each step's work starts, when its result is saved, and when a saved result is
+handed back. `drills.jsonl` records every pulled plug. The demo and the morning report read these files. Any step that
+starts again after it finished counts as **repeated**, and the claim fails.
 
-Night Shift adheres to a strict zero-trust execution model. No autonomous action can touch production without traversing the state machine below:
+- `npm run demo:plug` pulls the plug at four chosen moments: mid-fix, right after Omega's journal recorded a commit,
+  mid-gate, and right after a publish saved its result.
+- `night-shift start --drill` does the same on a real night at random times. `--seed <n>` replays a night's drills.
+- `test/pull-the-plug.test.ts` runs the four-drill night in CI, and asserts the ledger's verdict.
 
-```mermaid
-stateDiagram-v2
-    [*] --> EvidenceCollection
-    EvidenceCollection --> DeterministicRCA: Correlate Prometheus, Audit, Logs
-    DeterministicRCA --> AllowlistMatch: Select 1 Remediation
-    AllowlistMatch --> OPAPolicyCheck: Evaluate policy/remediation.rego
-    OPAPolicyCheck --> Aborted: Policy Denied
-    
-    OPAPolicyCheck --> ServerDryRun: Policy Passed
-    ServerDryRun --> VoiceProposal: Dry-run successful
-    
-    state VoiceProposal {
-        [*] --> ReadBackToEngineer
-        ReadBackToEngineer --> Interrupted: Engineer speaks or stops
-        ReadBackToEngineer --> AwaitingTypedPhrase: Engineer requests fix
-    }
+## Run it on your own code
 
-    Interrupted --> Aborted: Proposal Revoked
-    AwaitingTypedPhrase --> IdempotentExecute: Phrase matches exactly
-    
-    state IdempotentExecute {
-        [*] --> ConsumeConsentRecord: Conditional DB Update
-        ConsumeConsentRecord --> PatchCluster: Scoped ServiceAccount
-    }
+You need:
 
-    PatchCluster --> TriFactorVerification: Polling Prometheus, K8s, Healthz
-    TriFactorVerification --> Escalated: Verification timeout after 6 attempts
-    TriFactorVerification --> IssueCertificate: All 3 signals agree
-    
-    IssueCertificate --> PostmortemGenerated: Write to MinIO and grant Sleep Contract
-    PostmortemGenerated --> [*]
-```
+- Node.js 22.18 or later, and git
+- [Tirion](https://tirioncode.com) with a model provider set up: run `tirion` once in your repository and pick one,
+  or store a key with `tirion auth set <provider>`. Connect Vortex for headless runs with
+  `tirion vortex setup --cloud eu --organization <org> --project <key> < token.txt`. `night-shift doctor` checks both.
+  To choose the Fixer's provider profile and model, set `tirion.args` to
+  `["--build-provider-profile", "<profile>", "--build-base-model", "<model>"]`.
+- A SonarQube Cloud (or SonarQube Server) project that analyzes your repository and its pull requests
+- A GitHub token for that one repository, with *Contents* and *Pull requests* set to read and write
 
-### Safety Tenets
+Then:
 
-1. **Strict Action Allowlist**: Only 4 allowlisted actions exist (`src/beacon/remediation/registry.py`):
-   - `networkpolicy.restore_ingress`
-   - `networkpolicy.revoke_ingress`
-   - `deployment.restart`
-   - `deployment.rollback`
-   Parameters must conform to rigid JSON schemas. **No model output is ever executed in a shell.**
-2. **Golden Snapshot Protection**: NetworkPolicy rules can only be restored if they match an immutable golden snapshot recorded during cluster commissioning (`make snapshot`).
-3. **Dual Identity RBAC**: The user-facing API runs under a Kubernetes ServiceAccount with strictly read-only permissions. Only the backend worker has write access, scoped strictly to allowlisted namespaces (`REMEDIABLE_NAMESPACES`).
-4. **Barge-In Interruption Guarantee**: Audio levels and speech barge-in are continuously evaluated. The moment the on-call engineer interrupts the agent, all pending proposals are withdrawn instantly.
-5. **Sleep Contracts**: After resolving an incident, the engineer can grant a time-bound, use-bounded "Sleep Contract" (e.g. valid for 7 days or 2 occurrences). If the identical root cause repeats within the window, Night Shift remediates it automatically without waking the human.
-
----
-
-## 🚀 Getting Started
-
-### Prerequisites
-
-- **Docker** & **k3d** (or existing Kubernetes 1.28+ cluster)
-- **kubectl**
-- **Python 3.12+** & **uv** (`curl -LsSf https://astral.sh/uv/install.sh | sh`)
-- **Node.js 20+** & **npm**
-- **OmniDimension Account**: API key from [platform.omnidim.ai](https://platform.omnidim.ai)
-
----
-
-### Local Installation
-
-#### 1. Clone the repository
 ```bash
-git clone https://github.com/victrvondoom/Night-Shift.git
-cd Night-Shift
+npm ci
+cp .env.example .env                                     # fill in SONAR_TOKEN and GITHUB_TOKEN
+cp nightshift.config.example.json nightshift.config.json # point it at your repository and project
+npm run doctor                                           # checks tools, tokens and access, and names what is missing
+npm run plan                                             # dry run: what the crew would take tonight, and why it would leave the rest
+npm start -- --until 06:30                               # or --until +6h
 ```
 
-#### 2. Configure Environment
+`start` runs a supervisor that keeps the crew alive until morning. `night-shift status` shows the current night.
+In the morning, read `runs/<night>/morning-report.html`, or the Slack or Discord message if you set a webhook.
+`night-shift report` rebuilds a report from the saved state.
+
+Exit codes: 0 done, 1 failed, 2 usage or config error, 3 another crew is already on shift.
+
+### Configuration
+
+`nightshift.config.json` overrides the defaults one section at a time, and unknown keys are refused. These are the
+settings you are most likely to change:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `repo.path` | `.` | The repository to work on, relative to the config file |
+| `repo.github` | none | `owner/name`, needed when `publish.mode` is `github` |
+| `repo.githubApiUrl` | `https://api.github.com` | Change it only for GitHub Enterprise Server |
+| `sonar.url`, `sonar.organization`, `sonar.projectKey` | SonarQube Cloud | The project whose issues the crew works on |
+| `night.end` | `06:30` | When the shift ends: `HH:MM`, or `+6h30m` from the start |
+| `night.patrolMinutes` | `20` | How often the Watchman re-checks open PRs after the fixes are done |
+| `budget.riskPoints`, `budget.maxFixes` | `20`, `8` | How much the crew takes on in one night |
+| `budget.maxAttempts` | `2` | Attempts per issue, counting repairs after a failed gate |
+| `rules.types`, `rules.severities`, `rules.allow`, `rules.deny` | code smells and bugs | Which issues are eligible |
+| `rules.benchAfter`, `rules.benchBelow` | `3`, `0.35` | When the trust ledger benches a rule |
+| `guard.maxChangedLines`, `guard.maxChangedFiles` | `40`, `1` | How big a fix may be |
+| `tirion.command`, `tirion.timeoutSeconds`, `tirion.vortex` | `tirion`, `900`, `true` | How Tirion is run |
+| `checks.setup`, `checks.test` | none, `npm test` | How the Inspector prepares the worktree and runs the tests |
+| `publish.mode` | `local` | `github` opens PRs; `local` keeps fixes on local branches |
+| `publish.autoMerge` | `false` | After the gate passes, ask GitHub to merge once every required check passes |
+| `model` | `offline` | The Scribe's model: `offline`, or `<vendor>:<model-id>` with the matching API key |
+
+`SONAR_HOST_URL`, `SONAR_ORGANIZATION`, `SONAR_PROJECT_KEY`, `NIGHTSHIFT_GITHUB_REPO`, `NIGHTSHIFT_REPO_PATH` and
+`NIGHTSHIFT_MODEL` override the file. Secrets come only from the environment: see [`.env.example`](.env.example).
+
+### What a night leaves behind
+
+| Where | What |
+|---|---|
+| `runs/<night>/night-shift.log` | The timestamped human log, one line per thing the crew did |
+| `runs/<night>/events.jsonl` | The same events, machine-readable |
+| `runs/<night>/effects.jsonl`, `drills.jsonl` | The crash-safety ledger and every pulled plug |
+| `runs/<night>/receipts/` | One receipt per attempt |
+| `runs/<night>/morning-report.md`, `.html` | The handover |
+| `.nightshift/` | Working state: night state, Omega journal and checkpoints, saved step results, worktrees, and the trust ledger in Omega memory |
+
+## This repository's own quality gate
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every pull request and every push to `main`. It runs the
+typecheck, every test with coverage (the automated pull-the-plug test among them), and `npm run demo:plug`. When the
+`SONAR_TOKEN` secret is set, it also runs a SonarQube Cloud analysis with `sonar.qualitygate.wait=true`, so a failed
+gate fails the check.
+
+Until that analysis runs, the code has been checked with SonarSource's own JavaScript and TypeScript rules
+(`eslint-plugin-sonarjs`, its recommended set, with type information). In `src/` they find no bugs, no vulnerabilities and
+no security hotspots. What they still report is 67 code smells: 47 nested template literals (S4624, minor) and 20
+functions over SonarQube's cognitive complexity limit (S3776). Duplication in `src/` is 0.34%. SonarQube Cloud runs more
+than the ESLint plugin does, its security engine among them, so its gate still has the last word.
+
+To set it up:
+
+1. Import the repository in SonarQube Cloud.
+2. Check the project key and organization in [`sonar-project.properties`](sonar-project.properties) against the project's
+   Information page.
+3. Turn off Automatic Analysis, so the CI analysis, which carries test coverage, is the one that counts.
+4. Add `SONAR_TOKEN` to the repository's Actions secrets.
+5. Make the CI check required for `main` in branch protection. From then on, nothing merges until SonarQube passes.
+
 ```bash
-cp .env.example .env
-```
-Edit `.env` to configure your tokens and secrets:
-```env
-PASSCODE=nightshift-secret
-OMNIDIM_API_KEY=your_omnidim_api_key
-PUBLIC_API_URL=https://your-domain-or-tunnel.ngrok.app
+npm run check      # typecheck and tests
+npm run coverage   # tests with coverage, written to coverage/lcov.info
 ```
 
-#### 3. Install Dependencies & Build
-```bash
-make setup
-```
+## Limitations
 
-#### 4. Spin Up the Local Kubernetes Cluster
-```bash
-make cluster
-```
-*Creates a dedicated k3d cluster with API server audit logging enabled.*
+- A real night needs Tirion with a model, SonarQube and GitHub. The demo and the test suite stand in for all three, and
+  the test suite also runs a night in GitHub mode against a fake GitHub API and a local git remote. Against the real
+  services, this repository has checked: SonarQube Cloud issue and quality-gate reads (above), and Tirion 0.4.0.980's
+  command line, its Vortex variables, and its result JSON for a run with no model, which the tests replay from
+  `test/fixtures/`. A real Tirion fix has not been run here yet, because no model provider was set up where it was built.
+- If Tirion cannot reach a model (no provider, or the provider refuses the key), the crew records it as a setup error,
+  charges no rule's trust for it, and stops taking fixes for the night instead of failing each one the same way.
+- Tirion sends usage data to Sonar by default; its docs' *Privacy and telemetry* page says how to turn that off.
+- The SonarQube token reaches Tirion as `TIRION_VORTEX_TOKEN`, so Tirion can check its work. Give it a token that
+  can see only this project, or set `tirion.vortex` to `false`.
+- The Supervisor kills the crew's whole process group. If the operating system kills only the crew process, a running
+  Tirion can outlive it until `tirion.timeoutSeconds`, and can still write in its worktree until then.
+- Night Shift fixes the issues SonarQube reports on one branch, one file per fix. It does not refactor across files.
 
-#### 5. Deploy Night Shift Infrastructure
-```bash
-make up
-```
-*Builds local container images, initializes Vault, deploys PostgreSQL, NATS, OPA, MinIO, and sets up the golden NetworkPolicy snapshot.*
-
----
-
-## 🎙️ OmniDimension voice setup
-
-1. Create an agent in the [OmniDimension dashboard](https://docs.omnidim.io); use the prompt from `beacon.voice_brief.omnidim_prompt()` and add custom API tools pointing at `POST <public-api>/voice/omnidim/tools/<name>` with `Authorization: Bearer $OMNIDIM_TOOL_TOKEN` (read-only tools + `propose_fix`; approval is never a voice action).
-2. Put `OMNIDIM_API_KEY` and the integer `OMNIDIM_AGENT_ID` in `.env`.
-3. Open **Incident** in the console and press *Start voice briefing*. The backend creates the session (`POST /api/v1/sessions/create`) and returns only the single-use `ws_url`; the browser uses `@omnidim-ai/client`.
-
-## 🧪 Interactive Live Demos
-
-Night Shift includes two reproducible real-world Kubernetes failure scenarios:
-
-### Demo 1: NetworkPolicy Drift (Broken Ingress)
-Simulates an errant commit or engineer mistakenly stripping database ingress rules:
-```bash
-make break-netpol
-```
-- **What happens:** The demo web service loses access to PostgreSQL.
-- **The alert:** `DemoDbErrors` fires within 20 seconds.
-- **The resolution:** Connect over voice in the console. Night Shift isolates the missing rule against the golden snapshot, requests confirmation, and restores database ingress.
-
-### Demo 2: Bad Deployment Rollout (CrashLoopBackOff)
-Simulates a poisoned container image rollout that crashes on startup:
-```bash
-make bad-deploy
-```
-- **What happens:** Deployments exit with non-zero exit codes.
-- **The alert:** `DemoApiDown` fires.
-- **The resolution:** Night Shift analyzes the replica failure, dry-runs a deployment rollback to the previous revision, and applies it upon your spoken & typed approval.
-
-### Automated End-to-End Test Suite
-Run the full automated E2E test covering both scenarios and RBAC boundaries:
-```bash
-make e2e
-```
-
----
-
-## 💻 Frontend Console (Night Board)
-
-To run the web console independently for development:
-```bash
-cd web
-npm install
-npm run dev -- --host 127.0.0.1 --port 5173
-```
-- **Live Console UI:** [http://localhost:5173](http://localhost:5173)
-- **Production Console (via Caddy/K8s):** [http://localhost:30080](http://localhost:30080)
-- **Grafana Dashboard:** [http://localhost:30300](http://localhost:30300)
-
----
-
-## 📂 Repository Layout
-
-```
-├── src/beacon/              # Core Python backend package
-│   ├── server.py            # FastAPI endpoints (Alerts, OmniDimension tools, Webhooks, REST)
-│   ├── worker.py            # Temporal workflow activities & workers
-│   ├── omnidim/               # OmniDimension Voice AI SDK & custom agent definitions
-│   ├── remediation/         # Strict action allowlist & dry-run runners
-│   ├── triage/              # Prometheus alert & Loki log correlation engines
-│   └── store/               # PostgreSQL ledgers & MinIO object storage
-├── web/                     # React + Vite web console ("Night Board")
-│   ├── src/components/      # Duplex voice visualizer, Night Board HUD, Audit view
-│   └── src/voice/           # OmniDimension Web Call SDK integration & audio monitor
-├── policy/                  # Open Policy Agent (remediation.rego)
-├── deploy/                  # Production & local k3d Kubernetes manifests
-│   ├── k8s/                 # Platform services, RBAC, Vault, MinIO manifests
-│   └── k3s/                 # k3d cluster config & K8s audit policy
-├── demo/                    # Fault injection scripts & demo application
-├── docs/                    # Architectural specs, safety documentation, runbooks
-│   └── assets/              # Diagrams, screenshots, and visual assets
-└── tests/                   # Comprehensive unit and integration test suites
-```
-
----
-
-## 🛡️ License
-
-Distributed under the **MIT License**. See `LICENSE` for details.
+More: [architecture](docs/architecture.md) · [demo script](docs/demo-script.md) · [judging map](docs/judging-map.md) ·
+[security](SECURITY.md)

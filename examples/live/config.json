@@ -1,0 +1,6 @@
+{
+  "repo": { "path": "../../.live/sonar-scanner-npm", "baseBranch": "master", "remote": "origin", "github": null },
+  "sonar": { "url": "https://sonarcloud.io", "organization": "sonarsource", "projectKey": "SonarSource_sonar-scanner-npm" },
+  "publish": { "mode": "local" },
+  "model": "offline"
+}
