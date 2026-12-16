@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { applyBrief } from "../src/demo/tirion-standin.ts";
-import { classifyExit, FIXER_INSTRUCTION, NEVER_PASS, parseResultJson, runTirion, tirionArgs, type TirionRequest } from "../src/tirion.ts";
+import { classifyExit, FIXER_INSTRUCTION, NEVER_PASS, outcomeOf, parseResultJson, runTirion, tirionArgs, type TirionRequest } from "../src/tirion.ts";
 import { tempDir, writeFiles } from "./helpers.ts";
 
 const STANDIN = resolve(import.meta.dirname, "..", "src", "demo", "tirion-standin.ts");
@@ -135,5 +135,29 @@ describe("the demo's Tirion stand-in", () => {
     assert.equal(readFileSync(join(dir, "a.js"), "utf8"), "function f() {\n  let total;\n  total = 1;\n  return total;\n}\n");
     assert.deepEqual(applyBrief(dir, { ...meta, rule: "javascript:S9999" }), { error: "The stand-in has no scripted fix for javascript:S9999." });
     assert.deepEqual(applyBrief(dir, { ...meta, rule: "javascript:constructor" }), { error: "The stand-in has no scripted fix for javascript:constructor." });
+  });
+});
+
+describe("Tirion 0.4's real output (captured, see test/fixtures/README.md)", () => {
+  const fixtures = join(import.meta.dirname, "fixtures");
+
+  test("outcome is an object with the reason in error, and the crew keeps both", () => {
+    const json = parseResultJson(readFileSync(join(fixtures, "tirion-0.4-no-provider.result.json"), "utf8"));
+    assert.equal(outcomeOf(json), "failed: Choose primary credentials in this Provider profile's Authentication settings");
+    assert.equal(outcomeOf({ outcome: "completed" }), "completed");
+    assert.equal(outcomeOf({ error: "  boom " }), "boom");
+    assert.equal(outcomeOf({ outcome: { status: 3 } }), null);
+    assert.equal(outcomeOf(null), null);
+  });
+
+  test("a run that never reached a model is no_model, and its JSON line is not taken for Tirion's answer", async () => {
+    const dir = join(tempDir(), "work");
+    writeFiles(dir, { "a.js": "x\n" });
+    const run = await runTirion(request({ baseArgs: [join(fixtures, "replay-tirion.mjs")] }, dir));
+    assert.equal(run.status, "no_model");
+    assert.equal(run.exitCode, 1);
+    assert.match(run.outcome ?? "", /^failed: Choose primary credentials/);
+    assert.equal(run.finalText, "");
+    assert.match(run.stderrTail, /no provider is configured/);
   });
 });

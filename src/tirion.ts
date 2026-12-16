@@ -10,12 +10,14 @@ export type TirionStatus =
   | "connection_lost"
   | "cancelled"
   | "timed_out"
-  | "spawn_failed";
+  | "spawn_failed"
+  /** Tirion ran but never got an answer from a model: no provider set up, or the provider refused the key. */
+  | "no_model";
 
 export interface TirionRun {
   readonly status: TirionStatus;
   readonly exitCode: number | null;
-  /** How Tirion says the run ended (`outcome` in its result JSON), when it printed one. */
+  /** How Tirion says the run ended (`outcome.status` in its result JSON, with its `error`), when it printed one. */
   readonly outcome: string | null;
   readonly finalText: string;
   readonly sessionId: string | null;
@@ -118,6 +120,20 @@ export function parseResultJson(stdout: string): Record<string, unknown> | null 
 }
 
 /**
+ * How a run ended, from Tirion's result JSON. Tirion 0.4 prints `"outcome": {"status": "failed"}` beside a top-level
+ * `error`; a bare string outcome is read too.
+ */
+export function outcomeOf(json: Record<string, unknown> | null): string | null {
+  const raw = json?.outcome;
+  let status: string | null = null;
+  if (typeof raw === "string") status = raw;
+  else if (raw && typeof raw === "object" && typeof (raw as Record<string, unknown>).status === "string") status = (raw as Record<string, string>).status ?? null;
+  const error = typeof json?.error === "string" ? json.error.trim() : "";
+  if (status && error) return `${status}: ${error}`;
+  return status ?? (error || null);
+}
+
+/**
  * Runs Tirion headless as an Omega subagent: the brief goes in on stdin, the run is bounded by a timeout, and its
  * sandbox starts from an empty environment plus the allowed names. A lost provider connection is retried once.
  */
@@ -164,12 +180,16 @@ export async function runTirion(request: TirionRequest, runner = new CommandSuba
       continue;
     }
     const json = parseResultJson(stdout);
+    // Exit 1 before any model step means no model ever answered: a setup problem, not a verdict on the issue.
+    if (status === "stopped_short" && json?.model_steps === 0) status = "no_model";
     const answer = existsSync(request.answerFile) ? readFileSync(request.answerFile, "utf8") : "";
-    const finalText = (typeof json?.final_text === "string" ? json.final_text : answer || stdout).trim().slice(0, 4_000);
+    // When Tirion printed its result JSON, the answer is its final_text or the -o file, never the JSON line itself.
+    const fallback = json ? "" : stdout;
+    const finalText = (typeof json?.final_text === "string" ? json.final_text : answer || fallback).trim().slice(0, 4_000);
     return {
       status,
       exitCode,
-      outcome: typeof json?.outcome === "string" ? json.outcome : null,
+      outcome: outcomeOf(json),
       finalText,
       sessionId: typeof json?.session_id === "string" ? json.session_id : null,
       usage: json?.usage && typeof json.usage === "object" ? (json.usage as Record<string, unknown>) : null,

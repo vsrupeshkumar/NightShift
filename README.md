@@ -40,6 +40,32 @@ Demo night 2026-12-16 finished in 35s with phase "done" (exit 0).
 Open the `morning-report.html` it names to read the handover. The demo leaves its fixes on local branches in a
 throwaway repository under `.nightshift/demo/`.
 
+## See tonight's plan on live SonarQube data, with no keys
+
+```bash
+npm ci
+npm run live:plan
+```
+
+This clones SonarSource's own [`sonar-scanner-npm`](https://github.com/SonarSource/sonar-scanner-npm), fetches its
+`master`, reads its open issues from SonarQube Cloud as they are right now (a public project needs no token), and
+prints what the crew would take tonight and why it would leave the rest. Nothing is changed. On 2026-12-16 it read 4
+open issues on `master` at `84a3712` and picked 3:
+
+```text
+Dry run against origin/master (84a3712): 4 open issues in SonarSource_sonar-scanner-npm. Nothing is changed.
+
+Tonight the crew would take 3, for 6 of 20 risk points:
+   1. typescript:S7503 in src/scanner-engine.ts:124 [MINOR] risk 2, trust 0.50
+   …
+It would leave 1:
+  - typescript:S7503 in src/file.ts:140: another fix in src/file.ts comes first (at most 1 per file a night, so PRs do not conflict)
+```
+
+The same client reads the quality gate the crew waits on before anything merges. Pointed at that project's last three
+pull requests, it read OK for each, at the commit each one was analyzed at, and ERROR on `master`, as SonarQube Cloud
+showed them.
+
 ## The crew
 
 | Role | Who | What it does overnight |
@@ -110,7 +136,11 @@ starts again after it finished counts as **repeated**, and the claim fails.
 You need:
 
 - Node.js 22.18 or later, and git
-- [Tirion](https://tirioncode.com), signed in, with Vortex connected to SonarQube
+- [Tirion](https://tirioncode.com) with a model provider set up: run `tirion` once in your repository and pick one,
+  or store a key with `tirion auth set <provider>`. Connect Vortex for headless runs with
+  `tirion vortex setup --cloud eu --organization <org> --project <key> < token.txt`. `night-shift doctor` checks both.
+  To choose the Fixer's provider profile and model, set `tirion.args` to
+  `["--build-provider-profile", "<profile>", "--build-base-model", "<model>"]`.
 - A SonarQube Cloud (or SonarQube Server) project that analyzes your repository and its pull requests
 - A GitHub token for that one repository, with *Contents* and *Pull requests* set to read and write
 
@@ -198,8 +228,14 @@ npm run coverage   # tests with coverage, written to coverage/lcov.info
 
 ## Limitations
 
-- A real night needs Tirion, SonarQube and GitHub. The demo and the test suite stand in for all three, and the test
-  suite also runs a night in GitHub mode against a fake GitHub API and a local git remote.
+- A real night needs Tirion with a model, SonarQube and GitHub. The demo and the test suite stand in for all three, and
+  the test suite also runs a night in GitHub mode against a fake GitHub API and a local git remote. Against the real
+  services, this repository has checked: SonarQube Cloud issue and quality-gate reads (above), and Tirion 0.4.0.980's
+  command line, its Vortex variables, and its result JSON for a run with no model, which the tests replay from
+  `test/fixtures/`. A real Tirion fix has not been run here yet, because no model provider was set up where it was built.
+- If Tirion cannot reach a model (no provider, or the provider refuses the key), the crew records it as a setup error,
+  charges no rule's trust for it, and stops taking fixes for the night instead of failing each one the same way.
+- Tirion sends usage data to Sonar by default; its docs' *Privacy and telemetry* page says how to turn that off.
 - The SonarQube token reaches Tirion as `TIRION_VORTEX_TOKEN`, so Tirion can check its work. Give it a token that
   can see only this project, or set `tirion.vortex` to `false`.
 - The Supervisor kills the crew's whole process group. If the operating system kills only the crew process, a running

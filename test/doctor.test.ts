@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import type { NightShiftConfig } from "../src/config.ts";
 import { prepareDemo, type PreparedDemo } from "../src/demo/demo.ts";
-import { doctor, type Check } from "../src/doctor.ts";
+import { doctor, type Check, tirionModelCheck } from "../src/doctor.ts";
 import { tempDir } from "./helpers.ts";
 
 const NO_SECRETS = { sonarToken: null, githubToken: null } as const;
@@ -68,5 +70,21 @@ describe("doctor", () => {
     assert.equal(checks.get("Tirion")?.level, "fail");
     assert.match(checks.get("Tirion")?.detail ?? "", /did not run\. Install it from tirioncode\.com/);
     assert.deepEqual(checks.get("Scribe's model"), { level: "warn", name: "Scribe's model", detail: "ollama:llama3" });
+  });
+});
+
+describe("Tirion's model check", () => {
+  test("Tirion 0.4 with no provider set up fails; a provider with a credential passes; unreadable output only warns", () => {
+    const real = readFileSync(join(import.meta.dirname, "fixtures", "tirion-0.4-auth-status.json"), "utf8");
+    const none = tirionModelCheck(real);
+    assert.equal(none.level, "fail");
+    assert.match(none.detail, /tirion auth set <provider>/);
+    // The same report with one credential added: the source name here is made up, any source counts.
+    const withKey = JSON.parse(real) as { data: { statuses: Record<string, unknown>[] } };
+    withKey.data.statuses[0] = { ...withKey.data.statuses[0], effective_source: "stored" };
+    assert.deepEqual(tirionModelCheck(JSON.stringify(withKey)), { level: "ok", detail: "anthropic (stored)" });
+    assert.equal(tirionModelCheck(null).level, "warn");
+    assert.equal(tirionModelCheck("not json").level, "warn");
+    assert.equal(tirionModelCheck('{"data":{}}').level, "warn");
   });
 });

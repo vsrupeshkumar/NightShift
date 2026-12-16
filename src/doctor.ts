@@ -25,6 +25,35 @@ const VENDOR_KEYS: Record<string, string> = {
   deepseek: "DEEPSEEK_API_KEY",
 };
 
+/**
+ * Reads `tirion auth status --json` (Tirion 0.4): Tirion needs at least one provider with a usable credential before it
+ * can fix anything, and a headless run without one fails with "no provider is configured".
+ */
+export function tirionModelCheck(json: string | null): { level: CheckLevel; detail: string } {
+  let statuses: { provider: string; status: string; source: string | null }[] | null = null;
+  try {
+    const rows = (JSON.parse(json ?? "") as { data?: { statuses?: unknown } }).data?.statuses;
+    if (Array.isArray(rows)) {
+      statuses = rows.map((row: Record<string, unknown>) => ({
+        provider: String(row.provider ?? "?"),
+        status: String(row.status ?? ""),
+        source: typeof row.effective_source === "string" ? row.effective_source : null,
+      }));
+    }
+  } catch {
+    statuses = null;
+  }
+  if (statuses === null) return { level: "warn", detail: "could not read `tirion auth status --json`; run `tirion doctor` to check its provider" };
+  const ready = statuses.filter((s) => s.source !== null || !["not_configured", "disabled"].includes(s.status));
+  if (ready.length === 0) {
+    return {
+      level: "fail",
+      detail: "no provider is set up, so Tirion cannot fix anything. Run `tirion` once in the repository to pick a provider and model, or store a key with `tirion auth set <provider>`.",
+    };
+  }
+  return { level: "ok", detail: ready.map((s) => `${s.provider} (${s.source ?? s.status})`).join(", ") };
+}
+
 /** Checks everything a real night needs, naming secrets but never printing their values. */
 export async function doctor(config: NightShiftConfig, secrets: Secrets, env: NodeJS.ProcessEnv): Promise<Check[]> {
   const checks: Check[] = [];
@@ -57,6 +86,9 @@ export async function doctor(config: NightShiftConfig, secrets: Secrets, env: No
       "Tirion's SonarQube (Vortex)",
       vortex?.code === 0 ? "ready: Tirion can check its own work against SonarQube" : "not ready; Tirion cannot run SonarQube checks itself (the crew still gates every PR on SonarQube)",
     );
+    const auth = await execArgv(config.tirion.command, [...config.tirion.args, "auth", "status", "--json"], { cwd: config.repo.path, timeoutMs: 30_000, env: tirionEnv }).catch(() => null);
+    const model = tirionModelCheck(auth?.code === 0 ? auth.stdout : null);
+    add(model.level, "Tirion's model", model.detail);
   }
 
   const missingSonarToken = config.simulated ? "warn" : "fail";

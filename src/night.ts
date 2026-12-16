@@ -314,10 +314,21 @@ function minutesLeft(night: NightState): number {
   return (Date.parse(night.endAt) - Date.now()) / 60_000;
 }
 
+/** The note on items the crew left because Tirion could not reach a model; every later attempt would fail the same way. */
+export const NO_MODEL_NOTE = "Not started: Tirion could not reach a model earlier tonight. Set up a provider in Tirion (night-shift doctor checks it).";
+
 async function work(night: NightState, crew: Crew, save: () => void): Promise<void> {
   const { config, log } = crew;
+  let noModel = false;
   for (const item of night.items) {
     if (FINAL.includes(item.status)) continue;
+    if (noModel) {
+      item.status = "not-started";
+      item.note = NO_MODEL_NOTE;
+      item.updatedAt = new Date().toISOString();
+      save();
+      continue;
+    }
     for (;;) {
       const last = item.attempts.at(-1);
       const unfinished = last && last.finishedAt === null ? last : null;
@@ -376,6 +387,11 @@ async function work(night: NightState, crew: Crew, save: () => void): Promise<vo
       item.note = outcome.summary;
       item.updatedAt = new Date().toISOString();
       save();
+      if (outcome.tirion.status === "no_model") {
+        noModel = true;
+        log.line("Watchman", "Tirion could not reach a model, so the crew stops taking fixes tonight instead of failing each one the same way.", "no-model");
+        break;
+      }
       const canRepair = outcome.verdict === "gate-failed" && outcome.newIssues.length > 0 && n < config.budget.maxAttempts && minutesLeft(night) > 0;
       if (!canRepair) break;
       const found = outcome.newIssues.map((i) => `${i.rule.split(":").pop()} at ${i.path}${i.line ? `:${i.line}` : ""}`).join(", ");

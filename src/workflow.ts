@@ -122,7 +122,7 @@ interface GateOut extends GateSummary {
   readonly newIssues: readonly FoundIssue[];
 }
 
-const INFRA: readonly TirionStatus[] = ["spawn_failed", "connection_lost", "malformed", "not_found", "cancelled"];
+const INFRA: readonly TirionStatus[] = ["spawn_failed", "connection_lost", "malformed", "not_found", "cancelled", "no_model"];
 const ACTOR: Record<WorkStep, "Dispatcher" | "Fixer" | "Inspector" | "Scribe" | "Courier"> = {
   brief: "Dispatcher",
   fix: "Fixer",
@@ -400,7 +400,7 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
         linesChanged = changes.reduce((sum, c) => sum + c.added + c.removed, 0);
         accepted = false;
         const outcomeNote = fix.outcome ? `, ${fix.outcome}` : "";
-        reasons = [infra ? `Tirion could not run (${fix.status})` : `Tirion did not finish (${fix.status}${outcomeNote})`];
+        reasons = [infra ? `Tirion could not run (${fix.status}${outcomeNote})` : `Tirion did not finish (${fix.status}${outcomeNote})`];
       } else {
         const verdict = await inspect({ worktree: job.worktree, sinceSha: job.baseSha, issuePath: job.issue.path, config, env: crew.env });
         accepted = verdict.accepted;

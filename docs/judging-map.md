@@ -8,7 +8,7 @@ means something that cannot be finished from inside the repository, such as a re
 | Requirement | Where | Status |
 |---|---|---|
 | A team of AI agents does an overnight chore | Seven roles (README, "The crew"); `src/night.ts`, `src/workflow.ts` | Done |
-| Built with Tirion | Tirion is the Fixer: `src/tirion.ts` runs it headless as an Omega subagent, and the brief asks it to check its work through Vortex | Code done and tested with a stand-in; a real Tirion has not run against this code |
+| Built with Tirion | Tirion is the Fixer: `src/tirion.ts` runs it headless as an Omega subagent, and the brief asks it to check its work through Vortex | Code done and tested with a stand-in. Checked against the real Tirion 0.4.0.980: its flags, its Vortex variables, and its result JSON for a run with no model (replayed in the tests). **Not done:** a real fix, which needs a model provider set up in Tirion |
 | Runs on Omega | `@future-agi/omega-core` 1.2.0 and `@future-agi/omega-memory` 1.2.0; see below | Done |
 | Saves progress to disk and resumes | Omega journal and checkpoints, saved step results, `state.json` (docs/architecture.md) | Done |
 | Timestamped logs in `runs/` | `runs/<night>/night-shift.log`, `events.jsonl`, `effects.jsonl`, `drills.jsonl` | Format done. **Not done: a log of at least 6 unattended hours**, which needs a real night (`npm start -- --until +6h30m`) |
@@ -21,7 +21,7 @@ means something that cannot be finished from inside the repository, such as a re
 
 | Criterion | Points | Evidence |
 |---|---|---|
-| Tirion and SonarQube | 25 | SonarQube supplies the issues (`src/sonar.ts`). Its quality gate on the PR's exact head SHA decides every fix. Its new findings drive Tirion's repair brief. Tirion runs headless with `fail-on-ask` and can check its work through Vortex. This repository gates itself on SonarQube Cloud in CI |
+| Tirion and SonarQube | 25 | SonarQube supplies the issues (`src/sonar.ts`; `npm run live:plan` reads them live from SonarQube Cloud with no keys). Its quality gate on the PR's exact head SHA decides every fix. Its new findings drive Tirion's repair brief. Tirion runs headless with `fail-on-ask` and can check its work through Vortex. This repository gates itself on SonarQube Cloud in CI |
 | Omega | 25 | `defineWorkflow`, `AgentWorkflowRunner.run`/`resume`, `FileOmegaDurableTaskJournalStore`, `toolStep`/`agentStep` with `idempotent` and `readOnly` annotations, `CommandSubagentRunner` and `LocalSandbox` for Tirion, `ProviderRegistry` and `createProviderFromModel` for the Scribe, and `FileMemoryStore` for the trust ledger across nights |
 | Tools working together | 20 | One eight-step workflow per fix. `test/github-night.test.ts` runs a GitHub-mode night end to end against a fake GitHub API, a bare git remote and the SonarQube simulator |
 | Real team trust | 20 | Never merges; tests and the gate as two judges; scope guard; receipts; a trust ledger that benches rules; secrets kept from Tirion; the token never written to disk (tested); stands down on a red base |

@@ -5,7 +5,7 @@ import { after, before, describe, test } from "node:test";
 import { readSecrets } from "../src/config.ts";
 import { prepareDemo, type PreparedDemo } from "../src/demo/demo.ts";
 import { git } from "../src/git.ts";
-import { runNight, type NightResult } from "../src/night.ts";
+import { NO_MODEL_NOTE, runNight, type NightResult } from "../src/night.ts";
 import { effectStats, loadNight, nightPaths, readEffects, type NightState } from "../src/state.ts";
 import { crewEnv, tempDir } from "./helpers.ts";
 
@@ -101,5 +101,32 @@ describe("a night end to end (simulated SonarQube and Tirion)", () => {
     const missing = await runNight({ config: demo.config, secrets: readSecrets(env), env, echo: false, night: "1999-01-01" });
     assert.equal(missing.exitCode, 1);
     assert.match(missing.message, /no night 1999-01-01 on record/i);
+  });
+});
+
+describe("a night where Tirion cannot reach a model", () => {
+  test("the crew stops after the first fix, blames no rule for it, and leaves the rest not started", async () => {
+    // Tirion here replays its real output on a machine with no model provider (test/fixtures/README.md).
+    const demo = await prepareDemo({ seed: 7, baseDir: tempDir("nightshift-no-model-"), fixDelayMs: 0, analysisDelayMs: 50 });
+    try {
+      const config = { ...demo.config, tirion: { ...demo.config.tirion, args: [join(import.meta.dirname, "fixtures", "replay-tirion.mjs")] } };
+      const env = crewEnv(demo.env);
+      const result = await runNight({ config, secrets: readSecrets(env), env, echo: false });
+      assert.ok(result.night, result.message);
+      const night = loadNight(nightPaths(config, result.night).state) as NightState;
+      const [first, ...rest] = night.items;
+      assert.ok(first && rest.length > 0, "the plan has more than one item");
+      assert.equal(first.status, "error");
+      assert.equal(first.attempts.length, 1);
+      assert.match(first.note ?? "", /Tirion could not run \(no_model, failed: Choose primary credentials/);
+      for (const item of rest) {
+        assert.equal(item.status, "not-started", item.key);
+        assert.equal(item.note, NO_MODEL_NOTE);
+        assert.equal(item.attempts.length, 0);
+      }
+      assert.ok(!night.items.some((item) => item.status === "rejected"), "a setup problem is never a rejected fix");
+    } finally {
+      demo.simulator.close();
+    }
   });
 });
