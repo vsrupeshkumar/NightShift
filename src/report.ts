@@ -137,7 +137,7 @@ export function buildReportData(input: {
     .map((t) => {
       const was = before.get(t.rule);
       const delta = was ? t.mean - was.mean : t.mean - 0.5;
-      return { ...t, tonight: Math.abs(delta) < 0.005 ? "no change" : `${delta > 0 ? "+" : "−"}${Math.abs(delta).toFixed(2)}` };
+      return { ...t, tonight: trustChange(delta) };
     })
     .sort((a, b) => a.mean - b.mean);
   for (const t of trust.filter((r) => r.benched)) {
@@ -389,4 +389,10 @@ export async function writeReport(input: {
     else delivered = { slack: "skipped", discord: "skipped" };
   }
   return { markdownPath: paths.reportMd, htmlPath: existsSync(paths.reportHtml) ? paths.reportHtml : "", delivered };
+}
+
+/** A rule's trust change tonight as the report prints it: `+0.12`, `−0.05` or `no change`. */
+function trustChange(delta: number): string {
+  if (Math.abs(delta) < 0.005) return "no change";
+  return `${delta > 0 ? "+" : "−"}${Math.abs(delta).toFixed(2)}`;
 }

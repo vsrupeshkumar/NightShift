@@ -176,6 +176,12 @@ typecheck, every test with coverage (the automated pull-the-plug test among them
 `SONAR_TOKEN` secret is set, it also runs a SonarQube Cloud analysis with `sonar.qualitygate.wait=true`, so a failed
 gate fails the check.
 
+Until that analysis runs, the code has been checked with SonarSource's own JavaScript and TypeScript rules
+(`eslint-plugin-sonarjs`, its recommended set, with type information). In `src/` they find no bugs, no vulnerabilities and
+no security hotspots. What they still report is 67 code smells: 47 nested template literals (S4624, minor) and 20
+functions over SonarQube's cognitive complexity limit (S3776). Duplication in `src/` is 0.34%. SonarQube Cloud runs more
+than the ESLint plugin does, its security engine among them, so its gate still has the last word.
+
 To set it up:
 
 1. Import the repository in SonarQube Cloud.

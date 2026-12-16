@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
-import { addedLines, startSonarSimulator } from "../src/demo/sonar-simulator.ts";
+import { addedLines, hasNestedTernary, startSonarSimulator } from "../src/demo/sonar-simulator.ts";
 import { git } from "../src/git.ts";
 import { parseEffort, SonarClient, SonarError, stripHtml } from "../src/sonar.ts";
 import { fakeServer, IDENTITY, json, makeRepo } from "./helpers.ts";
@@ -18,6 +18,9 @@ describe("SonarQube client", () => {
     assert.equal(parseEffort("1h30min"), 90);
     assert.equal(parseEffort("2d"), 960);
     assert.equal(parseEffort(null), 0);
+    assert.equal(parseEffort("1h 30min"), 90);
+    assert.equal(parseEffort("soon"), 0);
+    assert.equal(stripHtml("a  <br/>  b"), "a\nb");
     assert.equal(stripHtml("<p>Use <code>let</code> &amp; <b>const</b></p><script>x()</script><ul><li>a</li><li>b</li></ul>"), "Use let & const\na\nb");
   });
 
@@ -103,6 +106,8 @@ describe("the demo's SonarQube simulator", () => {
     assert.equal((await sonar.openIssues({ kind: "main" })).length, 7);
     assert.ok((await sonar.rule("javascript:S3504"))?.name);
     assert.equal(await sonar.rule("javascript:S0000"), null);
+    assert.equal(await sonar.rule("typescript:S3504"), null);
+    assert.equal(await sonar.rule("javascript:constructor"), null);
     assert.equal((await sonar.checkAccess()).ok, true);
     await git(dir, ["checkout", "--quiet", "-b", "night-shift/n/S1-x"]);
     writeFileSync(join(dir, "src/a.js"), "export const a = 1;\nvar b = a ? 1 : a > 2 ? 3 : 4;\n");
@@ -124,5 +129,18 @@ describe("the demo's SonarQube simulator", () => {
       { path: "x.js", line: 2, text: "new one" },
       { path: "x.js", line: 3, text: "new two" },
     ]);
+  });
+});
+
+describe("the simulator's nested-ternary check", () => {
+  test("finds a ternary nested in either branch, and nothing else", () => {
+    assert.equal(hasNestedTernary("  return express ? (weightKg > 10 ? 25 : 15) : weightKg > 10 ? 12 : 5;"), true);
+    assert.equal(hasNestedTernary("a ? (b ? c : d) : e"), true);
+    assert.equal(hasNestedTernary("a ? b : c ? d : e"), true);
+    assert.equal(hasNestedTernary("a ? b : c"), false);
+    assert.equal(hasNestedTernary("x ? { a: 1 } : y"), false);
+    assert.equal(hasNestedTernary("const v = obj?.a ?? fallback;"), false);
+    assert.equal(hasNestedTernary("const v = a ?? b ? c : d;"), false);
+    assert.equal(hasNestedTernary("count ??= 0;"), false);
   });
 });

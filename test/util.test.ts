@@ -11,6 +11,7 @@ import {
   localDate,
   localStamp,
   matchesAny,
+  numberUnitPairs,
   plural,
   readJson,
   readJsonLines,
@@ -19,6 +20,7 @@ import {
   shortKey,
   sleep,
   toArgv,
+  trimTrailingSlashes,
   writeJsonAtomic,
 } from "../src/util.ts";
 import { tempDir } from "./helpers.ts";
@@ -64,6 +66,7 @@ describe("time", () => {
     assert.equal(resolveEnd("+6h30m", from).getTime() - from.getTime(), 6.5 * 3_600_000);
     assert.equal(resolveEnd("+90m", from).getTime() - from.getTime(), 90 * 60_000);
     assert.equal(resolveEnd("+45s", from).getTime() - from.getTime(), 45_000);
+    assert.equal(resolveEnd("+6h 30m", from).getTime() - from.getTime(), 6.5 * 3_600_000);
   });
 
   test("resolveEnd reads a clock time as the next one, rolling over midnight", () => {
@@ -77,6 +80,8 @@ describe("time", () => {
   test("resolveEnd refuses what it cannot read", () => {
     assert.throws(() => resolveEnd("+6x", from), /Cannot read the duration/);
     assert.throws(() => resolveEnd("+", from), /Cannot read the duration/);
+    assert.throws(() => resolveEnd("+6", from), /Cannot read the duration/);
+    assert.throws(() => resolveEnd("+5constructor", from), /Cannot read the duration/);
     assert.throws(() => resolveEnd("tomorrow", from), /Cannot read the end time/);
     assert.throws(() => resolveEnd("25:00", from), /not a time of day/);
   });
@@ -158,4 +163,22 @@ test("readJson parses what writeJsonAtomic wrote, byte for byte", () => {
   const file = join(tempDir(), "x.json");
   writeJsonAtomic(file, { a: "é" });
   assert.equal(readFileSync(file, "utf8"), '{\n  "a": "é"\n}\n');
+});
+
+describe("parsing without backtracking", () => {
+  test("numbers with units are read by a plain scan", () => {
+    assert.deepEqual(numberUnitPairs("1h30min"), [[1, "h"], [30, "min"]]);
+    assert.deepEqual(numberUnitPairs(" 6h 30m "), [[6, "h"], [30, "m"]]);
+    assert.deepEqual(numberUnitPairs(""), []);
+    assert.equal(numberUnitPairs("6"), null);
+    assert.equal(numberUnitPairs("h"), null);
+    assert.equal(numberUnitPairs("6H"), null);
+    assert.equal(numberUnitPairs("1h-2m"), null);
+  });
+
+  test("trailing slashes come off a URL", () => {
+    assert.equal(trimTrailingSlashes("https://sonarcloud.io//"), "https://sonarcloud.io");
+    assert.equal(trimTrailingSlashes("https://api.github.com"), "https://api.github.com");
+    assert.equal(trimTrailingSlashes("///"), "");
+  });
 });

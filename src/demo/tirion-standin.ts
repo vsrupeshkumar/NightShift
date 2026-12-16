@@ -26,12 +26,14 @@ interface Change {
 
 type Edit = (source: string, meta: BriefMeta) => Change | null;
 
+/** The line's indentation: the spaces and tabs before its first character. */
+const indentOf = (line: string): string => line.slice(0, line.length - line.trimStart().length);
+
 /** Removes the unused declaration on the issue's line. */
 const removeUnusedDeclaration: Edit = (source, meta) => {
   if (!meta.line) return null;
   const lines = source.split("\n");
-  const target = lines[meta.line - 1] ?? "";
-  const match = /^\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*[^;]*;\s*$/.exec(target);
+  const match = /^(?:const|let|var) ([A-Za-z_$][\w$]*) = [^;]*;$/.exec((lines[meta.line - 1] ?? "").trim());
   if (!match) return null;
   lines.splice(meta.line - 1, 1);
   return { text: lines.join("\n"), summary: `Removed the unused \`${match[1]}\` declaration in ${meta.path}. Nothing read it, so behaviour is unchanged.` };
@@ -42,50 +44,66 @@ const dropDeadStore: Edit = (source, meta) => {
   if (!meta.line) return null;
   const lines = source.split("\n");
   const target = lines[meta.line - 1] ?? "";
-  const match = /^(\s*)let\s+([A-Za-z_$][\w$]*)\s*=\s*[^;]+;\s*$/.exec(target);
+  const match = /^let ([A-Za-z_$][\w$]*) = [^;]+;$/.exec(target.trim());
   if (!match) return null;
-  lines[meta.line - 1] = `${match[1]}let ${match[2]};`;
-  return { text: lines.join("\n"), summary: `Dropped the dead initial value of \`${match[2]}\` in ${meta.path}; it was overwritten before any read.` };
+  lines[meta.line - 1] = `${indentOf(target)}let ${match[1]};`;
+  return { text: lines.join("\n"), summary: `Dropped the dead initial value of \`${match[1]}\` in ${meta.path}; it was overwritten before any read.` };
 };
 
 /** Returns the condition instead of branching to `return true` / `return false`. */
 const returnCondition: Edit = (source, meta) => {
-  const pattern = /^(\s*)if \((.+)\) \{\n\s*return true;\n\s*\} else \{\n\s*return false;\n\s*\}$/m;
-  const match = pattern.exec(source);
-  if (!match) return null;
+  const lines = source.split("\n");
+  const at = lines.findIndex((line, i) => {
+    const head = line.trim();
+    const body = lines.slice(i + 1, i + 5).map((next) => next.trim());
+    return head.startsWith("if (") && head.endsWith(") {") && body.join("\n") === "return true;\n} else {\nreturn false;\n}";
+  });
+  const head = lines[at];
+  if (head === undefined) return null;
+  lines.splice(at, 5, `${indentOf(head)}return ${head.trim().slice("if (".length, -") {".length)};`);
   return {
-    text: source.replace(pattern, `${match[1]}return ${match[2]};`),
+    text: lines.join("\n"),
     summary: `Returned the condition directly instead of an if-else that returns true or false, in ${meta.path}. Same result for every input.`,
   };
 };
+
+/** `return flag ? (value > limit ? a : b) : value > limit ? c : d;`: the patient's nested ternary. */
+const NESTED_TERNARY = /^return (\w+) \? \((\w+) > (\d+) \? (\d+) : (\d+)\) : \2 > \3 \? (\d+) : (\d+);$/;
 
 /**
  * Attempt 1 untangles the nested ternary, but declares its helper with `var`, which SonarQube flags. Asked to repair
  * that, it switches the declaration to `const` and keeps the rest of the fix.
  */
 const untangleTernary: Edit = (source, meta) => {
+  const lines = source.split("\n");
   if (meta.repairOf.some((found) => found.rule.endsWith(":S3504"))) {
-    const pattern = /^(\s*)var\s+([A-Za-z_$][\w$]*)/m;
-    const match = pattern.exec(source);
-    if (!match) return null;
+    const at = lines.findIndex((line) => line.trimStart().startsWith("var "));
+    const line = lines[at];
+    const name = line === undefined ? undefined : /^var ([A-Za-z_$][\w$]*)/.exec(line.trimStart())?.[1];
+    if (line === undefined || !name) return null;
+    lines[at] = line.replace("var ", "const ");
     return {
-      text: source.replace(pattern, `${match[1]}const ${match[2]}`),
-      summary: `Declared \`${match[2]}\` with const instead of var, as SonarQube asked; the nested ternary stays untangled.`,
+      text: lines.join("\n"),
+      summary: `Declared \`${name}\` with const instead of var, as SonarQube asked; the nested ternary stays untangled.`,
     };
   }
-  const pattern = /^(\s*)return (\w+) \? \((\w+) > (\d+) \? (\d+) : (\d+)\) : \3 > \4 \? (\d+) : (\d+);$/m;
-  const match = pattern.exec(source);
-  if (!match) return null;
-  const [, indent = "", flag, value, limit, a, b, c, d] = match;
-  const body = [
+  const at = lines.findIndex((line) => NESTED_TERNARY.test(line.trim()));
+  const line = lines[at];
+  const match = line === undefined ? null : NESTED_TERNARY.exec(line.trim());
+  if (line === undefined || !match) return null;
+  const [, flag, value, limit, a, b, c, d] = match;
+  const indent = indentOf(line);
+  lines.splice(
+    at,
+    1,
     `${indent}var heavy = ${value} > ${limit};`,
     `${indent}if (${flag}) {`,
     `${indent}  return heavy ? ${a} : ${b};`,
     `${indent}}`,
     `${indent}return heavy ? ${c} : ${d};`,
-  ].join("\n");
+  );
   return {
-    text: source.replace(pattern, body),
+    text: lines.join("\n"),
     summary: `Replaced the nested ternary in ${meta.path} with an if statement and a named \`heavy\` flag; all four cases return the same cost.`,
   };
 };
@@ -101,12 +119,13 @@ const rethrow: Edit = (source, meta) => {
   };
 };
 
+/** The scripted edits by rule number, so `javascript:S3358` and `typescript:S3358` get the same one. */
 const EDITS: Record<string, Edit> = {
-  "javascript:S1481": removeUnusedDeclaration,
-  "javascript:S1854": dropDeadStore,
-  "javascript:S1126": returnCondition,
-  "javascript:S3358": untangleTernary,
-  "javascript:S2486": rethrow,
+  S1481: removeUnusedDeclaration,
+  S1854: dropDeadStore,
+  S1126: returnCondition,
+  S3358: untangleTernary,
+  S2486: rethrow,
 };
 
 export function parseBrief(brief: string): BriefMeta | null {
@@ -121,7 +140,8 @@ export function parseBrief(brief: string): BriefMeta | null {
 
 /** Applies the canned edit for the brief's rule to the file inside the workspace. */
 export function applyBrief(workspace: string, meta: BriefMeta): Change | { error: string } {
-  const edit = EDITS[meta.rule];
+  const id = meta.rule.slice(meta.rule.indexOf(":") + 1);
+  const edit = Object.hasOwn(EDITS, id) ? EDITS[id] : undefined;
   if (!edit) return { error: `The stand-in has no scripted fix for ${meta.rule}.` };
   const file = resolve(workspace, meta.path);
   const inside = relative(workspace, file);

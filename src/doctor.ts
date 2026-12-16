@@ -2,7 +2,7 @@ import { vortexEnv, type NightShiftConfig, type Secrets } from "./config.ts";
 import { deliveryTargets } from "./deliver.ts";
 import { git, revParse } from "./git.ts";
 import { SonarClient } from "./sonar.ts";
-import { execArgv } from "./util.ts";
+import { execArgv, trimTrailingSlashes } from "./util.ts";
 
 export type CheckLevel = "ok" | "warn" | "fail";
 
@@ -59,7 +59,8 @@ export async function doctor(config: NightShiftConfig, secrets: Secrets, env: No
     );
   }
 
-  add(secrets.sonarToken ? "ok" : config.simulated ? "warn" : "fail", "SONAR_TOKEN", secrets.sonarToken ? "set (value not shown)" : "not set");
+  const missingSonarToken = config.simulated ? "warn" : "fail";
+  add(secrets.sonarToken ? "ok" : missingSonarToken, "SONAR_TOKEN", secrets.sonarToken ? "set (value not shown)" : "not set");
   const sonar = new SonarClient({ url: config.sonar.url, projectKey: config.sonar.projectKey, organization: config.sonar.organization, token: secrets.sonarToken, retries: 0 });
   const access = await sonar.checkAccess();
   add(access.ok ? "ok" : "fail", "SonarQube project", access.detail);
@@ -69,12 +70,15 @@ export async function doctor(config: NightShiftConfig, secrets: Secrets, env: No
     add(secrets.githubToken ? "ok" : "fail", "GITHUB_TOKEN", secrets.githubToken ? "set (value not shown)" : "not set; the Courier cannot open pull requests");
     if (config.repo.github && secrets.githubToken) {
       try {
-        const response = await fetch(`${config.repo.githubApiUrl.replace(/\/+$/, "")}/repos/${config.repo.github}`, {
+        const response = await fetch(`${trimTrailingSlashes(config.repo.githubApiUrl)}/repos/${config.repo.github}`, {
           headers: { authorization: `Bearer ${secrets.githubToken}`, accept: "application/vnd.github+json", "user-agent": "night-shift" },
           signal: AbortSignal.timeout(20_000),
         });
         const body = (await response.json()) as { permissions?: { push?: boolean } };
-        add(response.ok && body.permissions?.push ? "ok" : "fail", "GitHub access", response.ok ? (body.permissions?.push ? "the token can push and open PRs" : "the token cannot push to this repository") : `GitHub answered ${response.status}`);
+        const canPush = response.ok && Boolean(body.permissions?.push);
+        let detail = `GitHub answered ${response.status}`;
+        if (response.ok) detail = canPush ? "the token can push and open PRs" : "the token cannot push to this repository";
+        add(canPush ? "ok" : "fail", "GitHub access", detail);
       } catch (error) {
         add("fail", "GitHub access", (error as Error).message);
       }
@@ -86,7 +90,9 @@ export async function doctor(config: NightShiftConfig, secrets: Secrets, env: No
   if (config.model !== "offline") {
     const vendor = config.model.split(":")[0] ?? "";
     const key = VENDOR_KEYS[vendor];
-    add(key && env[key] ? "ok" : "warn", "Scribe's model", key ? `${config.model}: ${env[key] ? `${key} set` : `${key} not set; Scribe will use the offline writer`}` : `${config.model}`);
+    let detail = config.model;
+    if (key) detail = env[key] ? `${config.model}: ${key} set` : `${config.model}: ${key} not set; Scribe will use the offline writer`;
+    add(key && env[key] ? "ok" : "warn", "Scribe's model", detail);
   } else add("ok", "Scribe's model", "offline writer (deterministic, no key)");
 
   const targets = deliveryTargets(env, config.report.slackWebhookEnv, config.report.discordWebhookEnv);

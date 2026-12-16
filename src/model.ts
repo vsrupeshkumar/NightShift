@@ -71,13 +71,21 @@ function messageText(content: ModelRequest["messages"][number]["content"]): stri
   return content.map((part) => ("text" in part && typeof part.text === "string" ? part.text : "")).join("\n");
 }
 
+/** The trimmed text between the first `open` and the first `close` after it, or null. */
+function between(text: string, open: string, close: string): string | null {
+  const start = text.indexOf(open);
+  if (start === -1) return null;
+  const end = text.indexOf(close, start + open.length);
+  return end === -1 ? null : text.slice(start + open.length, end).trim();
+}
+
 export function readFacts(request: ModelRequest): ScribeFacts | null {
   for (const message of [...request.messages].reverse()) {
     if (message.role !== "user") continue;
-    const match = /<facts>\s*([\s\S]*?)\s*<\/facts>/.exec(messageText(message.content));
-    if (!match?.[1]) continue;
+    const facts = between(messageText(message.content), "<facts>", "</facts>");
+    if (!facts) continue;
     try {
-      return JSON.parse(match[1]) as ScribeFacts;
+      return JSON.parse(facts) as ScribeFacts;
     } catch {
       return null;
     }
@@ -132,9 +140,11 @@ export function writeMorningOffline(facts: MorningFacts): string {
   if (facts.rejected) parts.push(`The Inspector stopped ${plural(facts.rejected, "fix", "fixes")} before anything was pushed.`);
   if (facts.benchedRules.length) parts.push(`The crew sat out ${facts.benchedRules.join(", ")}: its record on ${facts.benchedRules.length === 1 ? "that rule" : "those rules"} is too poor to try unattended.`);
   if (facts.plugsPulled) {
-    parts.push(
-      `The plug was pulled ${plural(facts.plugsPulled, "time")}; the crew came back each time and repeated ${facts.finishedStepsRepeated === 0 ? "no finished step" : plural(facts.finishedStepsRepeated, "finished step")}${facts.handedBack ? ` (${plural(facts.handedBack, "finished step")} handed back ${facts.handedBack === 1 ? "its" : "their"} saved result instead)` : ""}${facts.inFlightReruns ? `, and re-ran ${plural(facts.inFlightReruns, "step")} that ${facts.inFlightReruns === 1 ? "was" : "were"} cut off mid-way` : ""}.`,
-    );
+    const repeated = facts.finishedStepsRepeated === 0 ? "no finished step" : plural(facts.finishedStepsRepeated, "finished step");
+    let afterPlug = "";
+    if (facts.handedBack) afterPlug += ` (${plural(facts.handedBack, "finished step")} handed back ${facts.handedBack === 1 ? "its" : "their"} saved result instead)`;
+    if (facts.inFlightReruns) afterPlug += `, and re-ran ${plural(facts.inFlightReruns, "step")} that ${facts.inFlightReruns === 1 ? "was" : "were"} cut off mid-way`;
+    parts.push(`The plug was pulled ${plural(facts.plugsPulled, "time")}; the crew came back each time and repeated ${repeated}${afterPlug}.`);
   }
   parts.push(facts.needsYou ? `${plural(facts.needsYou, "thing needs", "things need")} you; the list is below.` : "Nothing needs you beyond the reviews.");
   return `${facts.simulated ? "Simulated night. " : ""}${parts.join(" ")}`;

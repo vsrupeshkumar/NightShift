@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
+import { applyBrief } from "../src/demo/tirion-standin.ts";
 import { classifyExit, FIXER_INSTRUCTION, NEVER_PASS, parseResultJson, runTirion, tirionArgs, type TirionRequest } from "../src/tirion.ts";
 import { tempDir, writeFiles } from "./helpers.ts";
 
@@ -120,5 +121,19 @@ describe("runTirion", () => {
     writeFiles(dir, { "a.js": "x\n" });
     const run = await runTirion(request({ command: "tirion-not-installed-nightshift", baseArgs: [] }, dir));
     assert.equal(run.status, "spawn_failed");
+  });
+});
+
+describe("the demo's Tirion stand-in", () => {
+  test("its scripted edits keep the line's indentation, and it refuses rules it has no edit for", () => {
+    const dir = tempDir();
+    writeFiles(dir, { "a.js": "function f() {\n  let total = 0;\n  total = 1;\n  return total;\n}\n" });
+    const meta = { issueKey: "K1", rule: "javascript:S1854", path: "a.js", line: 2, attempt: 1, repairOf: [] };
+    const change = applyBrief(dir, meta);
+    assert.ok(!("error" in change));
+    assert.match(change.summary, /dead initial value of `total`/);
+    assert.equal(readFileSync(join(dir, "a.js"), "utf8"), "function f() {\n  let total;\n  total = 1;\n  return total;\n}\n");
+    assert.deepEqual(applyBrief(dir, { ...meta, rule: "javascript:S9999" }), { error: "The stand-in has no scripted fix for javascript:S9999." });
+    assert.deepEqual(applyBrief(dir, { ...meta, rule: "javascript:constructor" }), { error: "The stand-in has no scripted fix for javascript:constructor." });
   });
 });

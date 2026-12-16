@@ -205,8 +205,30 @@ function verdictOf(inspection: InspectOut, publish: PublishOut, gate: GateOut): 
   return "awaiting-gate";
 }
 
+/** How a test run went, in the receipt's words. */
+function testsWord(run: { readonly passed: boolean } | null | undefined): string {
+  if (!run) return "not run";
+  return run.passed ? "passed" : "failing";
+}
+
+/** Tirion's command line as the receipt shows it: the program's name, and placeholders for this machine's paths. */
+function receiptArg(arg: string, index: number, worktree: string, answerFile: string): string {
+  if (index === 0) return arg.split("/").pop() ?? arg;
+  if (arg === worktree) return "<worktree>";
+  if (arg === answerFile) return "<answer-file>";
+  if (arg.startsWith("/")) return `<${arg.split("/").pop()}>`;
+  return arg;
+}
+
+/** What an attempt's verdict tells the trust ledger: shipped is a success, rejected or gate-failed a failure. */
+function trustVerdict(verdict: Verdict): "success" | "failure" | null {
+  if (verdict === "shipped") return "success";
+  return verdict === "rejected" || verdict === "gate-failed" ? "failure" : null;
+}
+
 function summaryOf(verdict: Verdict, inspection: InspectOut, publish: PublishOut, gate: GateOut): string {
-  const where = publish.pr ? (publish.pr.local ? `Local branch ${publish.pr.branch}` : `PR #${publish.pr.number}`) : "";
+  let where = "";
+  if (publish.pr) where = publish.pr.local ? `Local branch ${publish.pr.branch}` : `PR #${publish.pr.number}`;
   switch (verdict) {
     case "shipped":
       return `${where} passed SonarQube's quality gate (${plural(inspection.linesChanged, "line")} changed; tests green).`;
@@ -311,7 +333,8 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
       writeJsonAtomic(`${file}.json`, { ruleName: rule.name });
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, brief);
-      log.line("Dispatcher", `Briefed Tirion on ${label(job.issue)}${job.repairOf.length ? ` (repair attempt ${job.attempt}: ${job.repairOf.length} new issue${job.repairOf.length === 1 ? "" : "s"} to fix too)` : ""}.`, "brief", {
+      const repairNote = job.repairOf.length ? ` (repair attempt ${job.attempt}: ${plural(job.repairOf.length, "new issue")} to fix too)` : "";
+      log.line("Dispatcher", `Briefed Tirion on ${label(job.issue)}${repairNote}.`, "brief", {
         runId: job.runId,
       });
       return { file, chars: brief.length, ruleName: rule.name };
@@ -376,7 +399,8 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
         files = changes.map(({ path, added, removed }) => ({ path, added, removed }));
         linesChanged = changes.reduce((sum, c) => sum + c.added + c.removed, 0);
         accepted = false;
-        reasons = [infra ? `Tirion could not run (${fix.status})` : `Tirion did not finish (${fix.status}${fix.outcome ? `, ${fix.outcome}` : ""})`];
+        const outcomeNote = fix.outcome ? `, ${fix.outcome}` : "";
+        reasons = [infra ? `Tirion could not run (${fix.status})` : `Tirion did not finish (${fix.status}${outcomeNote})`];
       } else {
         const verdict = await inspect({ worktree: job.worktree, sinceSha: job.baseSha, issuePath: job.issue.path, config, env: crew.env });
         accepted = verdict.accepted;
@@ -406,7 +430,7 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
           reasons,
           testCommand: config.checks.test.join(" "),
           testsBefore: crew.baseTests.passed ? "passed" : "failing",
-          testsAfter: tests ? (tests.passed ? "passed" : "failing") : "not run",
+          testsAfter: testsWord(tests),
         },
       };
       return { accepted, infra, reasons, files, linesChanged, tests, message: factsMessage(facts) };
@@ -536,9 +560,7 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
     const answer = paths.answer(job.issue.key, job.attempt);
     const fix = {
       ...fixIn,
-      commandLine: fixIn.commandLine.map((arg, i) =>
-        i === 0 ? arg.split("/").pop() ?? arg : arg === job.worktree ? "<worktree>" : arg === answer ? "<answer-file>" : arg.startsWith("/") ? `<${arg.split("/").pop()}>` : arg,
-      ),
+      commandLine: fixIn.commandLine.map((arg, i) => receiptArg(arg, i, job.worktree, answer)),
     };
     return {
       night: job.night,
@@ -610,7 +632,7 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
           }
         }
 
-        const judged = verdict === "shipped" ? "success" : verdict === "rejected" || verdict === "gate-failed" ? "failure" : null;
+        const judged = trustVerdict(verdict);
         if (judged) {
           await crew.trust.record({ rule: job.issue.rule, verdict: judged, issueKey: job.issue.key, night: job.night, attempt: job.attempt, source: "attempt", reason: summary });
         }

@@ -42,7 +42,7 @@ const SEVERITY_VALUE: Record<Severity, number> = { INFO: 1, MINOR: 2, MAJOR: 3, 
 
 /** Risk points: how much of the night's budget an issue costs. Severe and effortful issues cost more. */
 export function riskPoints(issue: SonarIssue): number {
-  const effort = issue.effortMinutes <= 5 ? 1 : issue.effortMinutes <= 15 ? 2 : issue.effortMinutes <= 60 ? 3 : 5;
+  const effort = effortPoints(issue.effortMinutes);
   return SEVERITY_RISK[issue.severity] + effort;
 }
 
@@ -101,4 +101,12 @@ export function plan(input: PlanInput): Plan {
     }
   }
   return { picked, skipped, budget: { total: budget.riskPoints, used }, considered: input.issues.length };
+}
+
+/** Effort points from SonarQube's estimate: up to 5 minutes is 1, up to 15 is 2, up to an hour is 3, more is 5. */
+function effortPoints(minutes: number): number {
+  if (minutes <= 5) return 1;
+  if (minutes <= 15) return 2;
+  if (minutes <= 60) return 3;
+  return 5;
 }

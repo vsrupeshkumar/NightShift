@@ -37,11 +37,12 @@ export function scrubbedEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 /** Pulls a count of passed and failed tests out of common runners' output, when it is there. */
 export function summarizeTests(output: string, code: number | null): string {
-  const node = /(?:ℹ|#) pass (\d+)[\s\S]*?(?:ℹ|#) fail (\d+)/.exec(output);
-  if (node) return `${node[1]} passed, ${node[2]} failed`;
+  const nodePassed = /[ℹ#] pass (\d+)/.exec(output);
+  const nodeFailed = /[ℹ#] fail (\d+)/.exec(output);
+  if (nodePassed && nodeFailed) return `${nodePassed[1]} passed, ${nodeFailed[1]} failed`;
   const jest = /Tests:\s+(?:(\d+) failed, )?(?:\d+ skipped, )?(\d+) passed/.exec(output);
   if (jest) return `${jest[2]} passed, ${jest[1] ?? 0} failed`;
-  const pytest = /=+ (?:(\d+) failed, )?(\d+) passed/.exec(output);
+  const pytest = /= (?:(\d+) failed, )?(\d+) passed/.exec(output);
   if (pytest) return `${pytest[2]} passed, ${pytest[1] ?? 0} failed`;
   return code === 0 ? "exit 0" : `exit ${code ?? "signal"}`;
 }

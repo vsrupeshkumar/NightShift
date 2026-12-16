@@ -1,5 +1,6 @@
 import type { ReportData } from "./report.ts";
 import { itemLabel, statusWord } from "./report.ts";
+import type { PrRef } from "./state.ts";
 import { clockTime, formatDuration, plural } from "./util.ts";
 
 export function escapeHtml(text: string): string {
@@ -11,7 +12,7 @@ function inline(text: string): string {
   return escapeHtml(text)
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/\[([^\]]+)\]\(((?:https?:\/\/|receipts\/)[^)\s]+)\)/g, '<a href="$2">$1</a>');
+    .replace(/\[([^[\]]+)\]\(((?:https?:\/\/|receipts\/)[^)\s]+)\)/g, '<a href="$2">$1</a>');
 }
 
 
@@ -19,6 +20,19 @@ interface Panel {
   readonly title: string;
   readonly caption: string;
   readonly art: string;
+}
+
+function clockInCaption(data: ReportData): string {
+  if (data.night.plan) return `The Dispatcher reads ${plural(data.night.plan.considered, "SonarQube issue")} and picks ${data.night.items.length}.`;
+  if (data.night.base && !data.night.base.tests.passed) return "The tests are red on main. The crew stands down.";
+  return "The crew clocks in.";
+}
+
+/** The PR column: the local branch, or the PR's number, linked when its URL is known. */
+function prCell(pr: PrRef | null): string {
+  if (!pr) return "–";
+  if (pr.local) return `<code>${escapeHtml(pr.branch)}</code>`;
+  return pr.url ? `<a href="${escapeHtml(pr.url)}">#${pr.number}</a>` : `#${pr.number}`;
 }
 
 function panels(data: ReportData): Panel[] {
@@ -44,11 +58,7 @@ function panels(data: ReportData): Panel[] {
   return [
     {
       title: `${clockTime(new Date(data.night.startedAt)).slice(0, 5)} · Clock in`,
-      caption: data.night.plan
-        ? `The Dispatcher reads ${plural(data.night.plan.considered, "SonarQube issue")} and picks ${data.night.items.length}.`
-        : data.night.base && !data.night.base.tests.passed
-          ? "The tests are red on main. The crew stands down."
-          : "The crew clocks in.",
+      caption: clockInCaption(data),
       art: `<rect width="240" height="150" fill="#141d3b"/>${stars}<circle cx="200" cy="38" r="20" fill="#f8f1d8"/><circle cx="208" cy="32" r="18" fill="#141d3b"/><rect x="40" y="108" width="160" height="10" rx="3" fill="#2b375f"/>${bot(90, 92, "#7cc4ff")}<rect x="130" y="80" width="40" height="28" rx="3" fill="#e9eef9"/><line x1="136" y1="88" x2="164" y2="88" stroke="#9aa6c4" stroke-width="2"/><line x1="136" y1="95" x2="158" y2="95" stroke="#9aa6c4" stroke-width="2"/>`,
     },
     {
@@ -93,12 +103,16 @@ th{color:var(--muted);font-weight:600}.kpis{display:flex;flex-wrap:wrap;gap:10px
 export function renderHtml(data: ReportData): string {
   const { night, resilience } = data;
   const s = data.byStatus;
-  const list = (items: readonly string[], empty: string, ordered = false) =>
-    items.length ? `<${ordered ? "ol" : "ul"}>${items.map((i) => `<li>${inline(i)}</li>`).join("")}</${ordered ? "ol" : "ul"}>` : `<p>${escapeHtml(empty)}</p>`;
+  const list = (items: readonly string[], empty: string, ordered = false): string => {
+    if (!items.length) return `<p>${escapeHtml(empty)}</p>`;
+    const tag = ordered ? "ol" : "ul";
+    const entries = items.map((i) => `<li>${inline(i)}</li>`).join("");
+    return `<${tag}>${entries}</${tag}>`;
+  };
   const rows = night.items
     .map((item, i) => {
       const last = item.attempts.at(-1)?.outcome;
-      const pr = item.pr ? (item.pr.local ? `<code>${escapeHtml(item.pr.branch)}</code>` : item.pr.url ? `<a href="${escapeHtml(item.pr.url)}">#${item.pr.number}</a>` : `#${item.pr.number}`) : "–";
+      const pr = prCell(item.pr);
       const receipt = last ? `<a href="receipts/${escapeHtml(last.receipt.split("/").pop() ?? "")}">receipt</a>` : "–";
       return `<tr><td>${i + 1}</td><td>${escapeHtml(itemLabel(item))}<br><span class="meta">${escapeHtml(item.issue.message)}</span></td><td><code>${escapeHtml(item.issue.rule)}</code></td><td>${escapeHtml(statusWord(item.status))}</td><td>${item.attempts.length}</td><td>${escapeHtml(last?.tests.after ?? "–")}</td><td>${escapeHtml(item.gate?.state ?? "–")}</td><td>${pr}</td><td>${receipt}</td></tr>`;
     })

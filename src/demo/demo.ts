@@ -7,7 +7,7 @@ import { currentNightId, effectStats, loadNight, nightPaths, readDrills, readEff
 import { supervise, type DrillPlan } from "../supervisor.ts";
 import { TrustLedger } from "../trust.ts";
 import { formatDuration } from "../util.ts";
-import { startSonarSimulator, type Simulator, type SimulatorOptions } from "./sonar-simulator.ts";
+import { ruleKey, startSonarSimulator, type Simulator, type SimulatorOptions } from "./sonar-simulator.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const EXAMPLE = resolve(HERE, "..", "..", "examples", "patient");
@@ -96,7 +96,7 @@ export async function prepareDemo(
   const ledger = new TrustLedger(statePaths(config).trust);
   for (const [n, night] of ["2026-12-08", "2026-12-10", "2026-12-12"].entries()) {
     await ledger.record({
-      rule: "javascript:S3776",
+      rule: ruleKey("S3776"),
       verdict: "failure",
       issueKey: `AZnsHistory0${n + 1}`,
       night,

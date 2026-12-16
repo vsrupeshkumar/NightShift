@@ -1,3 +1,5 @@
+import { trimTrailingSlashes } from "./util.ts";
+
 export interface PullRequestInfo {
   readonly number: number;
   readonly url: string;
@@ -55,7 +57,7 @@ export class GitHubClient {
   }
 
   private async request(method: string, path: string, body?: unknown): Promise<Json | Json[]> {
-    const response = await fetch(`${this.options.apiUrl.replace(/\/+$/, "")}${path}`, {
+    const response = await fetch(`${trimTrailingSlashes(this.options.apiUrl)}${path}`, {
       method,
       headers: {
         accept: "application/vnd.github+json",

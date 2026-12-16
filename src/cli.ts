@@ -3,6 +3,7 @@
  * Night Shift's command line. Omega's anonymous usage telemetry stays off unless OMEGA_TELEMETRY is set, and that has to
  * be decided before anything loads Omega, so every module that does is imported lazily below.
  */
+import { randomInt } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -94,7 +95,7 @@ function load(values: Values): { config: NightShiftConfig; secrets: Secrets; sou
 }
 
 function parseSeed(raw: string | undefined, fallback: number | null): number {
-  if (raw === undefined) return fallback ?? Math.floor(Math.random() * 2 ** 31);
+  if (raw === undefined) return fallback ?? randomInt(2 ** 31);
   const seed = Number(raw);
   if (!Number.isInteger(seed)) throw new UsageError(`--seed must be a whole number (got "${raw}").`);
   return seed;
@@ -192,9 +193,9 @@ async function status(values: Values): Promise<number> {
   const restarts = Math.max(0, night.processes.length - 1);
   const drills = state.readDrills(paths.drills);
   console.log(`Night ${night.id}${night.simulated ? " (SIMULATED)" : ""}: phase ${night.phase}`);
-  console.log(
-    `  On shift ${clockTime(new Date(night.startedAt))} to ${clockTime(new Date(night.endAt))}${night.phase === "done" ? `, finished ${night.finishedAt ? clockTime(new Date(night.finishedAt)) : "?"}` : left > 0 ? ` (${formatDuration(left)} left)` : " (past its end)"}.`,
-  );
+  let progress = left > 0 ? ` (${formatDuration(left)} left)` : " (past its end)";
+  if (night.phase === "done") progress = `, finished ${night.finishedAt ? clockTime(new Date(night.finishedAt)) : "?"}`;
+  console.log(`  On shift ${clockTime(new Date(night.startedAt))} to ${clockTime(new Date(night.endAt))}${progress}.`);
   if (last) {
     const alive = last.endedAt === null && isAlive(last.pid);
     console.log(`  Crew processes: ${night.processes.length} (${restarts} restart${restarts === 1 ? "" : "s"}); last pid ${last.pid}, ${alive ? "running" : (last.how ?? "not running")}.`);
@@ -203,7 +204,8 @@ async function status(values: Values): Promise<number> {
   if (night.items.length) {
     console.log(`  Items:`);
     for (const item of night.items) {
-      const where = item.pr ? (item.pr.local ? `branch ${item.pr.branch}` : `PR #${item.pr.number}`) : "";
+      let where = "";
+      if (item.pr) where = item.pr.local ? `branch ${item.pr.branch}` : `PR #${item.pr.number}`;
       console.log(
         `    ${item.status.padEnd(14)} ${`${item.issue.rule.split(":").pop()} in ${item.issue.path}${item.issue.line ? `:${item.issue.line}` : ""}`.padEnd(40)} ${`attempts ${item.attempts.length}`.padEnd(11)} ${where}`,
       );
@@ -277,7 +279,9 @@ async function doctorCommand(values: Values): Promise<number> {
   const mark = { ok: "✓", warn: "!", fail: "✗" } as const;
   for (const check of checks) console.log(`${mark[check.level]} ${check.name.padEnd(30)} ${check.detail}`);
   const failed = checks.filter((c) => c.level === "fail").length;
-  console.log(failed ? `\n${failed} check${failed === 1 ? "" : "s"} failed; fix ${failed === 1 ? "it" : "them"} before a real night.` : "\nReady for a night.");
+  if (failed === 0) console.log("\nReady for a night.");
+  else if (failed === 1) console.log("\n1 check failed; fix it before a real night.");
+  else console.log(`\n${failed} checks failed; fix them before a real night.`);
   return failed ? 1 : 0;
 }
 
@@ -331,7 +335,8 @@ export async function main(argv: readonly string[]): Promise<number> {
 }
 
 function errorText(error: unknown): string {
-  return error instanceof Error ? `${error.message}${process.env.NIGHTSHIFT_DEBUG ? "" : " (set NIGHTSHIFT_DEBUG=1 for the stack trace)"}` : String(error);
+  if (!(error instanceof Error)) return String(error);
+  return process.env.NIGHTSHIFT_DEBUG ? error.message : `${error.message} (set NIGHTSHIFT_DEBUG=1 for the stack trace)`;
 }
 
 if (invokedDirectly) {

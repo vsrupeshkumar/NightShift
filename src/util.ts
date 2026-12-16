@@ -168,13 +168,12 @@ export function localStamp(date: Date): string {
 export function resolveEnd(spec: string, from: Date): Date {
   const trimmed = spec.trim();
   if (trimmed.startsWith("+")) {
-    const parts = [...trimmed.slice(1).matchAll(/(\d+)\s*([hms])/g)];
-    const consumed = parts.map((p) => p[0]).join("");
-    if (parts.length === 0 || consumed.replace(/\s/g, "") !== trimmed.slice(1).replace(/\s/g, "")) {
+    const unit: Record<string, number> = { h: 3_600_000, m: 60_000, s: 1_000 };
+    const parts = numberUnitPairs(trimmed.slice(1));
+    if (!parts?.length || parts.some(([, name]) => !Object.hasOwn(unit, name))) {
       throw new Error(`Cannot read the duration "${spec}". Use a form like +6h30m, +90m or +45s.`);
     }
-    const unit: Record<string, number> = { h: 3_600_000, m: 60_000, s: 1_000 };
-    const ms = parts.reduce((sum, p) => sum + Number(p[1]) * (unit[p[2] as string] ?? 0), 0);
+    const ms = parts.reduce((sum, [n, name]) => sum + n * (unit[name] ?? 0), 0);
     return new Date(from.getTime() + ms);
   }
   const match = /^(\d{1,2}):(\d{2})$/.exec(trimmed);
@@ -206,6 +205,35 @@ export function errorMessage(error: unknown): string {
 }
 
 /** "1 fix", "3 fixes": a count with the word that agrees with it. */
+/** `https://x.io//` becomes `https://x.io`, with a plain scan rather than a regex that could backtrack on a run of slashes. */
+export function trimTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") end--;
+  return url.slice(0, end);
+}
+
+const isDigit = (char: string | undefined): boolean => char !== undefined && char >= "0" && char <= "9";
+const isLowercaseLetter = (char: string | undefined): boolean => char !== undefined && char >= "a" && char <= "z";
+
+/**
+ * Splits `1h30min` or `6h 30m` into `[[1, "h"], [30, "min"]]`: each number with the lowercase letters after it, whitespace
+ * ignored. Null when anything else is there or a number has no unit. A plain scan, so it stays linear on any input.
+ */
+export function numberUnitPairs(text: string): [number, string][] | null {
+  const compact = text.replace(/\s/g, "");
+  const pairs: [number, string][] = [];
+  let i = 0;
+  while (i < compact.length) {
+    const start = i;
+    while (isDigit(compact[i])) i++;
+    const unitStart = i;
+    while (isLowercaseLetter(compact[i])) i++;
+    if (start === unitStart || unitStart === i) return null;
+    pairs.push([Number(compact.slice(start, unitStart)), compact.slice(unitStart, i)]);
+  }
+  return pairs;
+}
+
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }

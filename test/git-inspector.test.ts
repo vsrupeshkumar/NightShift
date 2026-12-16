@@ -84,8 +84,10 @@ describe("inspector", () => {
 
   test("test output is summarized for the common runners", () => {
     assert.equal(summarizeTests("ℹ tests 8\nℹ pass 7\nℹ fail 1\n", 1), "7 passed, 1 failed");
+    assert.equal(summarizeTests("# pass 3\n# fail 0\n", 0), "3 passed, 0 failed");
     assert.equal(summarizeTests("Tests:       2 failed, 10 passed, 12 total", 1), "10 passed, 2 failed");
     assert.equal(summarizeTests("===== 1 failed, 4 passed in 0.1s =====", 1), "4 passed, 1 failed");
+    assert.equal(summarizeTests("===== 4 passed in 0.1s =====", 0), "4 passed, 0 failed");
     assert.equal(summarizeTests("ok", 0), "exit 0");
     assert.equal(summarizeTests("", null), "exit signal");
   });

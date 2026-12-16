@@ -13,7 +13,7 @@ means something that cannot be finished from inside the repository, such as a re
 | Saves progress to disk and resumes | Omega journal and checkpoints, saved step results, `state.json` (docs/architecture.md) | Done |
 | Timestamped logs in `runs/` | `runs/<night>/night-shift.log`, `events.jsonl`, `effects.jsonl`, `drills.jsonl` | Format done. **Not done: a log of at least 6 unattended hours**, which needs a real night (`npm start -- --until +6h30m`) |
 | Pull-the-plug test: no finished work repeated | `npm run demo:plug`, `test/pull-the-plug.test.ts`, `night-shift start --drill` | Done: 4 plugs pulled, 0 finished steps repeated |
-| SonarQube Cloud quality gate passes on `main` | `.github/workflows/ci.yml`, `sonar-project.properties` | Config done. **Not done:** import the project in SonarQube Cloud, add the `SONAR_TOKEN` secret, confirm the key and organization, and let the gate run |
+| SonarQube Cloud quality gate passes on `main` | `.github/workflows/ci.yml`, `sonar-project.properties` | Config done. Checked locally with SonarSource's own rules: no bugs, vulnerabilities or security hotspots in `src/` (README, "This repository's own quality gate"). **Not done:** import the project in SonarQube Cloud, add the `SONAR_TOKEN` secret, confirm the key and organization, and let the gate run |
 | README and `.env.example` | `README.md`, `.env.example`, `nightshift.config.example.json` | Done |
 | Demo video, 3 minutes at most | `docs/demo-script.md` | Script done. **Not done:** the recording |
 

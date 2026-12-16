@@ -12,6 +12,9 @@ Branch `vsrupeshkumar/quirky-knuth-i8ur7q`, draft PR victrvondoom/Night-Shift#19
 - Tests: 100+ `node:test` tests, about 95% line coverage, including the automated pull-the-plug test, a full in-process
   night, a GitHub-mode night against a fake GitHub API and a bare remote, and the patrol.
 - CI with SonarQube Cloud (`sonar.qualitygate.wait=true`), Dependabot, `sonar-project.properties`.
+- Pre-flight with SonarSource's own rules (`eslint-plugin-sonarjs` 3.0.7, recommended set, type-aware): `src/` went
+  from 151 findings to 67. All 35 security hotspots and all 32 nested ternaries are gone; 0 bugs and 0 vulnerabilities
+  before and after. Left: 47 S4624 (minor) and 20 S3776 (cognitive complexity), which do not affect the default gate.
 - Docs: README, `.env.example`, `nightshift.config.example.json`, `docs/architecture.md`, `docs/demo-script.md`,
   `docs/judging-map.md`, `runs/README.md`, `SECURITY.md`.
 
@@ -19,7 +22,8 @@ Branch `vsrupeshkumar/quirky-knuth-i8ur7q`, draft PR victrvondoom/Night-Shift#19
 
 1. Import the repository in SonarQube Cloud, confirm `sonar.projectKey` and `sonar.organization`, turn off Automatic
    Analysis, add the `SONAR_TOKEN` Actions secret, and make the CI check required on `main`.
-2. Review security hotspots in SonarQube Cloud once analyzed (expect S4036: tools spawned from `PATH`).
+2. Review whatever security hotspots SonarQube Cloud raises once it has analyzed the code. SonarSource's ESLint rules
+   find none left in `src/`, but SonarQube Cloud also runs its security engine, which the ESLint plugin does not have.
 3. Install and sign in to Tirion with Vortex, then run a real night on a real repository:
    `npm start -- --until +6h30m --drill`. Commit its `runs/<night>/` as the six-hour unattended log.
 4. Record the demo video from `docs/demo-script.md`.

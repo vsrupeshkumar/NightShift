@@ -56,7 +56,11 @@ export interface NightResult {
 
 function uniqueNightId(config: NightShiftConfig, date: string): string {
   let id = date;
-  for (let n = 2; existsSync(nightPaths(config, id).state); n++) id = `${date}-${n}`;
+  let n = 1;
+  while (existsSync(nightPaths(config, id).state)) {
+    n += 1;
+    id = `${date}-${n}`;
+  }
   return id;
 }
 
@@ -145,9 +149,10 @@ async function shift(options: NightOptions, tookOverFrom: number | null, round: 
   const stale = resuming && Date.parse(night.endAt) <= now.getTime();
   if (resuming) {
     log.banner(`Crew back on shift ${localStamp(now)} (pid ${process.pid}), night ${night.id}, phase ${night.phase}`);
+    const lastCrew = previous ? `The last crew (pid ${previous.pid}) ${previous.how ?? "left no goodbye"}` : "No earlier crew on record";
     log.line(
       "Watchman",
-      `Back on shift. ${previous ? `The last crew (pid ${previous.pid}) ${previous.how === null ? "left no goodbye" : previous.how}` : "No earlier crew on record"}${tookOverFrom ? `; took over its lock` : ""}. Resuming at phase "${night.phase}".`,
+      `Back on shift. ${lastCrew}${tookOverFrom ? "; took over its lock" : ""}. Resuming at phase "${night.phase}".`,
       "restarted",
       { previousPid: previous?.pid ?? null, phase: night.phase },
     );
@@ -478,7 +483,11 @@ export async function patrolOnce(night: NightState, deps: PatrolDeps): Promise<v
 
 export function itemsByStatus(items: readonly NightItem[]): Record<string, NightItem[]> {
   const out: Record<string, NightItem[]> = {};
-  for (const item of items) (out[item.status] ??= []).push(item);
+  for (const item of items) {
+    const bucket = out[item.status] ?? [];
+    bucket.push(item);
+    out[item.status] = bucket;
+  }
   return out;
 }
 

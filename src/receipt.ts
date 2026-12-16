@@ -50,7 +50,10 @@ const VERDICT_LABEL: Record<AttemptOutcome["verdict"], string> = {
   error: "⚠️ the crew could not finish this attempt",
 };
 
-const tick = (passed: boolean | undefined) => (passed === undefined ? "–" : passed ? "✅" : "❌");
+const tick = (passed: boolean | undefined): string => {
+  if (passed === undefined) return "–";
+  return passed ? "✅" : "❌";
+};
 const loc = (i: { path: string; line: number | null }) => `\`${i.path}${i.line ? `:${i.line}` : ""}\``;
 
 export function testLine(run: TestRun | null): string {

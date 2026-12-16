@@ -57,42 +57,62 @@ interface Analysis {
   analyzedAt: string | null;
 }
 
-/** Rule names are SonarQube's rule titles; the descriptions are the simulator's own short summaries. */
+/** The patient is JavaScript, so its rules are SonarQube's `javascript:` ones. */
+const LANGUAGE = "javascript";
+
+/** `S3358` becomes the full rule key, `javascript:S3358`. */
+export const ruleKey = (id: string): string => `${LANGUAGE}:${id}`;
+
+/** By rule number. Names are SonarQube's rule titles; the descriptions are the simulator's own short summaries. */
 const RULES: Record<string, { name: string; description: string }> = {
-  "javascript:S1481": {
+  S1481: {
     name: "Unused local variables should be removed",
     description: "A local variable that is declared but never read is noise: readers look for a use that is not there. Remove the declaration.",
   },
-  "javascript:S1854": {
+  S1854: {
     name: "Unused assignments should be removed",
     description: "A value assigned and then overwritten before anything reads it is a dead store. Remove the useless assignment.",
   },
-  "javascript:S1126": {
+  S1126: {
     name: "Return of boolean expressions should not be wrapped into an \"if-then-else\" statement",
     description: "An if-else whose branches only return true and false can return its condition directly: shorter, and it says the same thing.",
   },
-  "javascript:S3358": {
+  S3358: {
     name: "Ternary operators should not be nested",
     description: "Nested ternaries are hard to read. Extract the inner choice into its own statement, or use if-else.",
   },
-  "javascript:S2486": {
+  S2486: {
     name: "Exceptions should not be ignored",
     description: "An empty catch block hides failures. Handle the error, or make it explicit in the code why ignoring it is safe.",
   },
-  "javascript:S3776": {
+  S3776: {
     name: "Cognitive Complexity of functions should not be too high",
     description: "Deeply nested branches make a function hard to understand and to change safely. Split it into smaller functions.",
   },
-  "javascript:S3504": {
+  S3504: {
     name: "Variables should be declared with \"let\" or \"const\"",
     description: "\"var\" is function-scoped and hoisted, which surprises readers. Declare variables with let or const.",
   },
 };
 
+/**
+ * True when a line holds a ternary nested in either branch: `a ? (b ? c : d) : e` or `a ? b : c ? d : e`. Optional
+ * chaining and `??` are dropped first; after that only the `?` and `:` marks matter. A plain scan, linear on any line.
+ */
+export function hasNestedTernary(line: string): boolean {
+  const marks = line.replace(/\?\./g, "").replace(/\?\?=?/g, "").replace(/[^?:]/g, "");
+  const doubled = marks.indexOf("??");
+  if (doubled !== -1 && marks.includes(":", doubled + 2)) return true;
+  const first = marks.indexOf("?");
+  const colon = first === -1 ? -1 : marks.indexOf(":", first + 1);
+  const second = colon === -1 ? -1 : marks.indexOf("?", colon + 1);
+  return second !== -1 && marks.includes(":", second + 1);
+}
+
 /** The patterns the simulator can see in added lines. Real SonarQube runs hundreds of rules on the whole file. */
 const DETECTORS: readonly { rule: string; severity: string; message: string; effort: string; tags: string[]; matches: (line: string) => boolean }[] = [
   {
-    rule: "javascript:S3504",
+    rule: ruleKey("S3504"),
     severity: "MINOR",
     message: "Unexpected var, use let or const instead.",
     effort: "5min",
@@ -100,16 +120,12 @@ const DETECTORS: readonly { rule: string; severity: string; message: string; eff
     matches: (line) => /^\s*var\s+[A-Za-z_$]/.test(line),
   },
   {
-    rule: "javascript:S3358",
+    rule: ruleKey("S3358"),
     severity: "MAJOR",
     message: "Extract this nested ternary operation into an independent statement.",
     effort: "5min",
     tags: ["confusing"],
-    // A ternary nested in either branch: `a ? (b ? c : d) : e` or `a ? b : c ? d : e`.
-    matches: (line) => {
-      const code = line.replace(/\?\./g, "").replace(/\?\?=?/g, "");
-      return /\?[^:?]*\?[^:]*:/.test(code) || /\?[^:]*:[^?]*\?[^:]*:/.test(code);
-    },
+    matches: hasNestedTernary,
   },
 ];
 
@@ -205,18 +221,21 @@ export async function startSonarSimulator(options: SimulatorOptions): Promise<Si
   };
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? "/", "http://simulator");
-    const q = url.searchParams;
-    requests.set(url.pathname, (requests.get(url.pathname) ?? 0) + 1);
+    const requestTarget = req.url ?? "/";
+    const queryAt = requestTarget.indexOf("?");
+    const pathname = queryAt === -1 ? requestTarget : requestTarget.slice(0, queryAt);
+    const q = new URLSearchParams(queryAt === -1 ? "" : requestTarget.slice(queryAt + 1));
+    requests.set(pathname, (requests.get(pathname) ?? 0) + 1);
     if (req.method !== "GET") return send(res, 405, { errors: [{ msg: "The simulator only answers GET." }] });
-    switch (url.pathname) {
+    switch (pathname) {
       case "/api/components/show": {
         if (q.get("component") !== options.projectKey) return notFound(res, `Component key '${q.get("component")}' not found`);
         return send(res, 200, { component: { key: options.projectKey, name: `${options.projectKey} (SonarQube simulator)`, qualifier: "TRK" } });
       }
       case "/api/rules/show": {
         const key = q.get("key") ?? "";
-        const rule = RULES[key];
+        const id = key.startsWith(`${LANGUAGE}:`) ? key.slice(LANGUAGE.length + 1) : "";
+        const rule = Object.hasOwn(RULES, id) ? RULES[id] : undefined;
         if (!rule) return notFound(res, `Rule '${key}' not found`);
         return send(res, 200, { rule: { key, name: rule.name, htmlDesc: `<p>${rule.description}</p>` } });
       }
@@ -297,7 +316,7 @@ export async function startSonarSimulator(options: SimulatorOptions): Promise<Si
         return send(res, 200, { total: issues.length, p, ps, paging: { pageIndex: p, pageSize: ps, total: issues.length }, issues: issues.slice((p - 1) * ps, p * ps) });
       }
       default:
-        return notFound(res, `The simulator does not implement ${url.pathname}.`);
+        return notFound(res, `The simulator does not implement ${pathname}.`);
     }
   }
 

@@ -1,5 +1,5 @@
 import type { IssueType, Severity } from "./config.ts";
-import { sleep } from "./util.ts";
+import { numberUnitPairs, sleep, trimTrailingSlashes } from "./util.ts";
 
 export interface SonarIssue {
   readonly key: string;
@@ -94,13 +94,13 @@ const TYPES = new Set(["CODE_SMELL", "BUG", "VULNERABILITY"]);
 const MAX_RESULTS = 10_000;
 const PAGE_SIZE = 500;
 
-/** SonarQube effort strings: `5min`, `1h`, `1h30min`, `2d` (a SonarQube day is 8 hours). */
+const EFFORT_MINUTES: Record<string, number> = { d: 480, h: 60, min: 1 };
+
+/** SonarQube effort strings: `5min`, `1h`, `1h30min`, `2d` (a SonarQube day is 8 hours). Anything else counts as 0. */
 export function parseEffort(effort: string | undefined | null): number {
-  if (!effort) return 0;
   let minutes = 0;
-  for (const [, amount, unit] of effort.matchAll(/(\d+)\s*(d|h|min)/g)) {
-    const n = Number(amount);
-    minutes += unit === "d" ? n * 480 : unit === "h" ? n * 60 : n;
+  for (const [n, unit] of numberUnitPairs(effort ?? "") ?? []) {
+    if (Object.hasOwn(EFFORT_MINUTES, unit)) minutes += n * (EFFORT_MINUTES[unit] ?? 0);
   }
   return minutes;
 }
@@ -110,14 +110,14 @@ export function stripHtml(html: string): string {
     .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, " ")
     .replace(/<\/(p|div|li|h\d|pre)>/gi, "\n")
     .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<[^<>]+>/g, " ")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'")
     .replace(/&amp;/g, "&")
     .replace(/[ \t]+/g, " ")
-    .replace(/ *\n */g, "\n")
+    .replace(/ ?\n ?/g, "\n")
     .replace(/\n{2,}/g, "\n")
     .trim();
 }
@@ -125,11 +125,23 @@ export function stripHtml(html: string): string {
 type Json = Record<string, unknown>;
 const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
+/** SonarQube's gate status in the crew's three words; WARN (older servers) counts as a pass. */
+function gateState(raw: string): GateState {
+  if (raw === "OK" || raw === "WARN") return "OK";
+  return raw === "ERROR" ? "ERROR" : "NONE";
+}
+
+function gateDetail(state: GateState, failing: readonly string[]): string {
+  if (state === "OK") return "Quality gate passed.";
+  if (state === "ERROR") return `Quality gate failed: ${failing.join(", ") || "see SonarQube"}.`;
+  return "The project has no quality gate result (status NONE).";
+}
+
 export class SonarClient implements SonarApi {
   private readonly options: Required<Omit<SonarClientOptions, "organization" | "token">> & Pick<SonarClientOptions, "organization" | "token">;
 
   constructor(options: SonarClientOptions) {
-    this.options = { timeoutMs: 30_000, retries: 3, retryBaseMs: 1_000, ...options, url: options.url.replace(/\/+$/, "") };
+    this.options = { timeoutMs: 30_000, retries: 3, retryBaseMs: 1_000, ...options, url: trimTrailingSlashes(options.url) };
   }
 
   issueUrl(key: string): string {
@@ -183,7 +195,9 @@ export class SonarClient implements SonarApi {
   async openIssues(target: AnalysisTarget, filter: IssueFilter = {}): Promise<SonarIssue[]> {
     const issues: SonarIssue[] = [];
     const prefix = `${this.options.projectKey}:`;
-    for (let page = 1; issues.length < MAX_RESULTS; page++) {
+    let page = 0;
+    while (issues.length < MAX_RESULTS) {
+      page += 1;
       const body = await this.get("/api/issues/search", {
         componentKeys: this.options.projectKey,
         organization: this.options.organization ?? undefined,
@@ -241,16 +255,9 @@ export class SonarClient implements SonarApi {
       threshold: str(c.errorThreshold),
       comparator: str(c.comparator),
     }));
-    const raw = String(status.status);
-    const state: GateState = raw === "OK" || raw === "WARN" ? "OK" : raw === "ERROR" ? "ERROR" : "NONE";
+    const state = gateState(String(status.status));
     const failing = conditions.filter((c) => c.status === "ERROR").map((c) => `${c.metric} ${c.actual ?? "?"} (limit ${c.comparator ?? ""} ${c.threshold ?? "?"})`);
-    const detail =
-      state === "OK"
-        ? "Quality gate passed."
-        : state === "ERROR"
-          ? `Quality gate failed: ${failing.join(", ") || "see SonarQube"}.`
-          : "The project has no quality gate result (status NONE).";
-    return { state, analyzedSha, analyzedAt, conditions, detail };
+    return { state, analyzedSha, analyzedAt, conditions, detail: gateDetail(state, failing) };
   }
 
   async rule(key: string): Promise<RuleInfo | null> {
