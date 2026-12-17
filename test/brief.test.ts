@@ -48,6 +48,25 @@ test("on a real night Tirion is told to check its work with SonarQube through Vo
 });
 
 test("a repair brief lists what SonarQube found in the previous attempt", () => {
-  const repair = renderBrief({ ...job, attempt: 2, repairOf: [{ rule: "javascript:S3504", path: "src/cart.js", line: 2, message: "Unexpected var, use let or const instead." }] }, rule, "", config);
+  // After a failed gate the worktree starts from the previous attempt's commit.
+  const repair = renderBrief(
+    { ...job, attempt: 2, startSha: "b".repeat(40), repairOf: [{ rule: "javascript:S3504", path: "src/cart.js", line: 2, message: "Unexpected var, use let or const instead." }] },
+    rule,
+    "",
+    config,
+  );
   assert.match(repair, /## SonarQube found new issues in your previous attempt\n\nFix these as well, without undoing the original fix:\n\n- `javascript:S3504` at `src\/cart.js:2`: Unexpected var, use let or const instead\./);
+});
+
+test("a repair after the analyzer turned an attempt down says nothing of it was kept", () => {
+  // The analyzer's rejection keeps nothing, so the worktree starts from the base again.
+  const repair = renderBrief(
+    { ...job, attempt: 2, repairOf: [{ rule: "javascript:S2737", path: "src/cart.js", line: 9, message: 'Add logic to this catch clause or eliminate it and rethrow the exception automatically.' }] },
+    rule,
+    "",
+    config,
+  );
+  assert.match(repair, /## Your previous attempt was not kept\n\nSonarSource's analyzer on this machine found these issues in it/);
+  assert.match(repair, /- `javascript:S2737` at `src\/cart.js:9`/);
+  assert.doesNotMatch(repair, /without undoing the original fix/);
 });

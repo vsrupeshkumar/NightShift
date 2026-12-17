@@ -30,6 +30,8 @@ export interface ReceiptInput {
     readonly testsBefore: TestRun;
     readonly testsAfter: TestRun | null;
     readonly limits: { readonly files: number; readonly lines: number };
+    /** SonarSource's analyzer on this machine, when it looked at the change. */
+    readonly local?: { readonly analyzer: string; readonly note: string; readonly added: readonly FoundIssue[] } | null;
   };
   readonly explanation: string;
   readonly scribeModel: string;
@@ -45,6 +47,7 @@ export interface ReceiptInput {
 const VERDICT_LABEL: Record<AttemptOutcome["verdict"], string> = {
   shipped: "✅ shipped: passed SonarQube's quality gate, ready for a person to review",
   "awaiting-gate": "⏳ published, waiting for SonarQube's quality gate",
+  held: "📦 held on this machine: the line was down; it goes out when the line is back",
   rejected: "🛑 rejected by the Inspector; nothing was pushed",
   "gate-failed": "❌ SonarQube's quality gate failed",
   error: "⚠️ the crew could not finish this attempt",
@@ -105,6 +108,7 @@ export function renderReceipt(r: ReceiptInput): string {
     `- Scope: ${files}; ${inspection.linesChanged} line${inspection.linesChanged === 1 ? "" : "s"} in all (limits: ${inspection.limits.files} file${inspection.limits.files === 1 ? "" : "s"}, ${inspection.limits.lines} lines, no tests, no protected paths)`,
     `- Tests on the base branch: ${testLine(inspection.testsBefore)}`,
     `- Tests with the fix: ${testLine(inspection.testsAfter)}`,
+    `- SonarSource's rules on this machine: ${inspection.local ? `${inspection.local.note} (${inspection.local.analyzer}, no network)` : "not run"}`,
     `- Verdict: ${inspection.accepted ? "accepted" : `rejected, because ${inspection.reasons.join("; ")}`}`,
     "",
     `## 3. Explanation (Scribe: ${r.scribeModel})`,
@@ -156,6 +160,7 @@ export function renderPrBody(r: ReceiptInput, receiptPath: string): string {
     `| Scope | ${files}: ${r.inspection.linesChanged} line${r.inspection.linesChanged === 1 ? "" : "s"}, within limits |`,
     `| Tests before | ${testLine(r.inspection.testsBefore)} |`,
     `| Tests after | ${testLine(r.inspection.testsAfter)} |`,
+    ...(r.inspection.local ? [`| SonarSource rules on this machine | ${r.inspection.local.note} (${r.inspection.local.analyzer}) |`] : []),
     `| SonarQube gate | ${r.gate ? `${r.gate.state}: ${r.gate.detail}` : "waiting for analysis"} |`,
     "",
     `Opened by Night Shift's Courier on the night of ${r.night}, attempt ${r.attempt}. Night Shift never merges: please review.`,

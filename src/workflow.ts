@@ -15,10 +15,12 @@ import {
   toolStep,
 } from "@future-agi/omega-core";
 import type { JsonObject, JsonValue, ModelProvider, ModelRequest, ModelResponse } from "@future-agi/omega-core";
+import { rspecUrl, type LocalAnalyzer, type LocalCheck } from "./analyzer.ts";
 import type { NightShiftConfig, Secrets } from "./config.ts";
 import { changesSince, commitOnce, diffSince, git, prepareWorktree, pushBranch } from "./git.ts";
 import type { GitHubClient, PullRequestInfo } from "./github.ts";
 import { inspect, runCommand, type TestRun } from "./inspector.ts";
+import { isNetworkError, type Lineman } from "./lineman.ts";
 import type { NightLog } from "./log.ts";
 import { factsMessage, SCRIBE_INSTRUCTIONS, type PrFacts, type ScribeModel } from "./model.ts";
 import { renderPrBody, renderReceipt, type ReceiptInput } from "./receipt.ts";
@@ -83,6 +85,10 @@ export interface Crew {
   readonly baseTests: TestRun;
   readonly gitEnv: Record<string, string>;
   readonly tirionEnv: Record<string, string>;
+  /** SonarSource's analyzer on this machine; null when it is not installed, left out when the config turns it off. */
+  readonly analyzer?: LocalAnalyzer | null;
+  /** Watches the line to SonarQube and GitHub; without one the crew assumes it is always up. */
+  readonly lineman?: Lineman | null;
   readonly hooks?: CrewHooks;
 }
 
@@ -107,6 +113,8 @@ interface InspectOut {
   readonly files: readonly { path: string; added: number; removed: number }[];
   readonly linesChanged: number;
   readonly tests: TestRun | null;
+  readonly local: LocalCheck | null;
+  readonly repairOf: readonly FoundIssue[];
   readonly message: string;
 }
 interface CommitOut {
@@ -117,9 +125,13 @@ interface PublishOut {
   readonly published: boolean;
   readonly pr: PrRef | null;
   readonly error: string | null;
+  /** The line was down: the commit waits on this machine until it is back. */
+  readonly held?: boolean;
 }
 interface GateOut extends GateSummary {
   readonly newIssues: readonly FoundIssue[];
+  /** SonarQube could not be reached at all, so there is no verdict yet. */
+  readonly offline?: boolean;
 }
 
 const INFRA: readonly TirionStatus[] = ["spawn_failed", "connection_lost", "malformed", "not_found", "cancelled", "no_model"];
@@ -172,7 +184,17 @@ export function renderBrief(job: Job, rule: { name: string; description: string 
   ];
   if (rule.description) lines.push("## What the rule says", "", rule.description.slice(0, 1_500), "");
   if (job.repairOf.length > 0) {
-    lines.push("## SonarQube found new issues in your previous attempt", "", "Fix these as well, without undoing the original fix:", "");
+    // A repair after a failed gate starts from the previous attempt's commit; after the analyzer turned an attempt
+    // down, nothing of it was kept and the worktree starts from the base again.
+    const kept = job.startSha !== job.baseSha;
+    if (kept) lines.push("## SonarQube found new issues in your previous attempt", "", "Fix these as well, without undoing the original fix:", "");
+    else
+      lines.push(
+        "## Your previous attempt was not kept",
+        "",
+        "SonarSource's analyzer on this machine found these issues in it, so the worktree is back where it started. Fix the issue again without them:",
+        "",
+      );
     for (const found of job.repairOf) lines.push(`- \`${found.rule}\` at \`${found.path}${found.line ? `:${found.line}` : ""}\`: ${found.message}`);
     lines.push("");
   }
@@ -199,6 +221,7 @@ export function renderBrief(job: Job, rule: { name: string; description: string 
 function verdictOf(inspection: InspectOut, publish: PublishOut, gate: GateOut): Verdict {
   if (inspection.infra) return "error";
   if (!inspection.accepted) return "rejected";
+  if (publish.held || gate.offline) return "held";
   if (!publish.published) return "error";
   if (gate.state === "OK") return "shipped";
   if (gate.state === "ERROR") return "gate-failed";
@@ -234,6 +257,10 @@ function summaryOf(verdict: Verdict, inspection: InspectOut, publish: PublishOut
       return `${where} passed SonarQube's quality gate (${plural(inspection.linesChanged, "line")} changed; tests green).`;
     case "awaiting-gate":
       return `${where} is published; ${gate.detail}`;
+    case "held":
+      return publish.held
+        ? `Fixed, checked and committed, but GitHub could not be reached (${publish.error ?? "no answer"}); the commit waits here and goes out when the line is back.`
+        : `${where} is ready, but SonarQube could not be reached for its gate; the crew asks again when the line is back.`;
     case "gate-failed":
       return `${where} failed SonarQube's quality gate: ${gate.detail}`;
     case "rejected":
@@ -243,12 +270,12 @@ function summaryOf(verdict: Verdict, inspection: InspectOut, publish: PublishOut
   }
 }
 
-function prTitle(issue: SonarIssue): string {
+export function prTitle(issue: SonarIssue): string {
   const text = `Night Shift: ${issue.rule.split(":").pop()} · ${issue.message}`;
   return text.length > 96 ? `${text.slice(0, 95)}…` : text;
 }
 
-function toPrRef(pr: PullRequestInfo, branch: string, headSha: string): PrRef {
+export function toPrRef(pr: PullRequestInfo, branch: string, headSha: string): PrRef {
   return { branch, local: false, number: pr.number, url: pr.url, nodeId: pr.nodeId, headSha };
 }
 
@@ -356,10 +383,17 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
           if (!setup.passed) log.line("Fixer", `Setup (${config.checks.setup.join(" ")}) failed in the worktree: ${setup.summary}.`, "setup-failed");
         }
       }
-      log.line("Fixer", `Tirion is on ${label(job.issue)} (time limit ${formatDuration(config.tirion.timeoutSeconds * 1000)}).`, "fix-started", { runId: job.runId });
+      if (crew.lineman && !crew.lineman.up) await crew.lineman.probe();
+      const offline = Boolean(crew.lineman && !crew.lineman.up && config.offline.tirionArgs.length > 0);
+      log.line(
+        "Fixer",
+        `Tirion is on ${label(job.issue)} (time limit ${formatDuration(config.tirion.timeoutSeconds * 1000)})${offline ? `; the line is down, so it runs with ${config.offline.tirionArgs.join(" ")}` : ""}.`,
+        "fix-started",
+        { runId: job.runId, offline },
+      );
       const run = await runTirion({
         command: config.tirion.command,
-        baseArgs: config.tirion.args,
+        baseArgs: offline ? [...config.tirion.args, ...config.offline.tirionArgs] : config.tirion.args,
         worktree: job.worktree,
         brief: readFileSync(brief.file, "utf8"),
         access: config.tirion.access,
@@ -393,6 +427,8 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
       let files: { path: string; added: number; removed: number }[];
       let linesChanged: number;
       let tests: TestRun | null = null;
+      let local: LocalCheck | null = null;
+      let repairOf: readonly FoundIssue[] = [];
       if (fix.status !== "completed") {
         infra = INFRA.includes(fix.status);
         const changes = await changesSince(job.worktree, job.baseSha);
@@ -402,17 +438,28 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
         const outcomeNote = fix.outcome ? `, ${fix.outcome}` : "";
         reasons = [infra ? `Tirion could not run (${fix.status}${outcomeNote})` : `Tirion did not finish (${fix.status}${outcomeNote})`];
       } else {
-        const verdict = await inspect({ worktree: job.worktree, sinceSha: job.baseSha, issuePath: job.issue.path, config, env: crew.env });
+        const verdict = await inspect({
+          worktree: job.worktree,
+          sinceSha: job.baseSha,
+          issuePath: job.issue.path,
+          config,
+          env: crew.env,
+          ...(crew.analyzer === undefined ? {} : { analyzer: crew.analyzer }),
+          target: { rule: job.issue.rule, path: job.issue.path, line: job.issue.line, message: job.issue.message },
+        });
         accepted = verdict.accepted;
         reasons = [...verdict.reasons];
         files = verdict.files.map(({ path, added, removed }) => ({ path, added, removed }));
         linesChanged = verdict.linesChanged;
         tests = verdict.tests;
+        local = verdict.local;
+        repairOf = verdict.repairOf;
       }
+      const localNote = local?.ran ? `; SonarSource's analyzer: ${local.note}` : "";
       log.line(
         "Inspector",
         accepted
-          ? `Accepted: ${files.map((f) => f.path).join(", ")} (${plural(linesChanged, "line")} changed), tests ${tests?.summary ?? "?"}.`
+          ? `Accepted: ${files.map((f) => f.path).join(", ")} (${plural(linesChanged, "line")} changed), tests ${tests?.summary ?? "?"}${localNote}.`
           : `Rejected: ${reasons.join("; ")}.`,
         accepted ? "accepted" : "rejected",
         { runId: job.runId },
@@ -423,6 +470,7 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
         issue: { ...job.issue, ruleName: brief.ruleName },
         attempt: job.attempt,
         repairOf: job.repairOf,
+        ...(job.repairOf.length ? { repairFoundBy: job.startSha === job.baseSha ? "SonarSource's analyzer on this machine" : "SonarQube" } : {}),
         tirion: { status: fix.status, outcome: fix.outcome, seconds: fix.seconds, note: fix.note.slice(0, 300) },
         change: { files, lines: linesChanged },
         inspection: {
@@ -431,9 +479,10 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
           testCommand: config.checks.test.join(" "),
           testsBefore: crew.baseTests.passed ? "passed" : "failing",
           testsAfter: testsWord(tests),
+          ...(local?.ran ? { analyzer: `${local.analyzer}: ${local.note}` } : {}),
         },
       };
-      return { accepted, infra, reasons, files, linesChanged, tests, message: factsMessage(facts) };
+      return { accepted, infra, reasons, files, linesChanged, tests, local, repairOf, message: factsMessage(facts) };
     }),
   });
 
@@ -494,6 +543,11 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
         }
         return { published: true, pr: toPrRef(pr, job.branch, commit.sha), error: null };
       } catch (error) {
+        if (isNetworkError(error)) {
+          crew.lineman?.down(errorMessage(error));
+          log.line("Courier", `The line is down, so ${commit.sha.slice(0, 7)} stays on ${job.branch} here; it goes out when the line is back.`, "held", { runId: job.runId });
+          return { published: false, pr: null, error: errorMessage(error), held: true };
+        }
         log.line("Courier", `Could not publish ${job.branch}: ${errorMessage(error)}`, "publish-failed", { runId: job.runId });
         return { published: false, pr: null, error: errorMessage(error) };
       }
@@ -521,6 +575,11 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
         try {
           result = await crew.sonar.gate(target, pr.headSha);
         } catch (error) {
+          if (isNetworkError(error)) {
+            crew.lineman?.down(errorMessage(error));
+            log.line("Inspector", `SonarQube cannot be reached for ${what}'s gate; the crew asks again when the line is back.`, "gate-offline", { runId: job.runId });
+            return { state: "PENDING", detail: `SonarQube could not be reached: ${errorMessage(error)}`, conditions: [], checkedAt: checkedAt(), newIssues: [], offline: true };
+          }
           result = { state: "PENDING", analyzedSha: null, analyzedAt: null, conditions: [], detail: `SonarQube could not be asked: ${errorMessage(error)}` };
         }
         if (result.state !== "PENDING" || Date.now() >= deadline) break;
@@ -566,7 +625,7 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
       night: job.night,
       simulated: config.simulated,
       issue: job.issue,
-      issueUrl: crew.sonar.issueUrl(job.issue.key),
+      issueUrl: job.issue.key.startsWith("local-") ? rspecUrl(job.issue.rule) : crew.sonar.issueUrl(job.issue.key),
       ruleName,
       attempt: job.attempt,
       repairOf: job.repairOf,
@@ -581,6 +640,7 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
         testsBefore: crew.baseTests,
         testsAfter: parts.inspect?.tests ?? null,
         limits: { files: config.guard.maxChangedFiles, lines: config.guard.maxChangedLines },
+        local: parts.inspect?.local?.ran ? { analyzer: parts.inspect.local.analyzer, note: parts.inspect.local.note, added: parts.inspect.local.added } : null,
       },
       explanation: parts.explanation ?? "",
       scribeModel: crew.scribe.label,
@@ -648,8 +708,9 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
           tests: { before: crew.baseTests.summary, after: verdictIn.tests?.summary ?? "not run" },
           commitSha: args.commit.sha,
           pr: publish.pr,
-          gate: publish.published ? { state: gate.state, detail: gate.detail, conditions: gate.conditions, checkedAt: gate.checkedAt } : null,
-          newIssues: gate.newIssues,
+          gate: publish.published && !gate.offline ? { state: gate.state, detail: gate.detail, conditions: gate.conditions, checkedAt: gate.checkedAt } : null,
+          // SonarQube's new issues after a failed gate; the analyzer's, when they alone turned the change down.
+          newIssues: gate.newIssues.length ? gate.newIssues : (verdictIn.repairOf ?? []),
           receipt: receiptPath,
           explanation: args.explanation,
           finishedAt: new Date().toISOString(),

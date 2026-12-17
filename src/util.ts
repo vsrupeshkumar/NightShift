@@ -64,11 +64,14 @@ export function execArgv(command: string, args: readonly string[], options: Exec
             child.kill("SIGTERM");
             setTimeout(() => child.kill("SIGKILL"), 5_000).unref();
           }, options.timeoutMs);
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout = (stdout + chunk.toString("utf8")).slice(-keep);
+    // Decoding on the stream keeps a character whose bytes straddle two chunks whole.
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout = (stdout + chunk).slice(-keep);
     });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr = (stderr + chunk.toString("utf8")).slice(-keep);
+    child.stderr.on("data", (chunk: string) => {
+      stderr = (stderr + chunk).slice(-keep);
     });
     child.on("error", (error) => {
       if (timer) clearTimeout(timer);

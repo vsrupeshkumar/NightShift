@@ -155,7 +155,7 @@ ${data.narrative ? `<div class="note">${data.narrative.split(/\n+/).map((p) => `
 <div class="cards"><div class="card wrong"><h3>What went wrong</h3>${list(data.wentWrong, "Nothing the crew could see went wrong.", true)}</div>
 <div class="card you"><h3>Needs you</h3>${list(data.needsYou, "Nothing.")}</div></div>
 <h2>B · Background</h2>
-<p>${night.plan ? `The Dispatcher read ${plural(night.plan.considered, "open issue")} and picked ${night.items.length} within the risk budget (${night.plan.budget.used} of ${night.plan.budget.total} points).` : "No plan was made."}</p>
+<p>${night.plan ? `The Dispatcher read ${plural(night.plan.considered, "open issue")} from ${escapeHtml(data.line.source)} and picked ${night.items.length} within the risk budget (${night.plan.budget.used} of ${night.plan.budget.total} points).` : "No plan was made."}${data.line.sourceNote ? ` ${escapeHtml(data.line.sourceNote)}` : ""}${data.line.outages.length ? ` The line to SonarQube or GitHub was down ${plural(data.line.outages.length, "time")} tonight; the crew kept working on this machine.` : ""}</p>
 ${data.skippedByCode.length ? `<table><tr><th>Left out because</th><th>Issues</th><th>For example</th></tr>${data.skippedByCode.map((r) => `<tr><td>${escapeHtml(r.code)}</td><td>${r.count}</td><td>${escapeHtml(r.example)}</td></tr>`).join("")}</table>` : ""}
 <p>Every fix went through eight checkpointed Omega steps: brief → fix (Tirion) → inspect → explain → commit → publish → gate (SonarQube) → record.</p>
 <h2>A · Assessment</h2>

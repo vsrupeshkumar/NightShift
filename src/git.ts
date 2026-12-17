@@ -15,12 +15,14 @@ export interface GitOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly allowFail?: boolean;
   readonly timeoutMs?: number;
+  /** Characters of output kept; raise it to read whole files with `git show`. */
+  readonly keepChars?: number;
 }
 
 /** Runs git with no shell and no terminal prompt: overnight, a credential question must fail, not wait. */
 export async function git(cwd: string, args: readonly string[], options: GitOptions = {}): Promise<ExecResult> {
   const env = { ...process.env, ...options.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" };
-  const result = await execArgv("git", args, { cwd, env, timeoutMs: options.timeoutMs ?? 300_000 });
+  const result = await execArgv("git", args, { cwd, env, timeoutMs: options.timeoutMs ?? 300_000, keepChars: options.keepChars });
   if (result.code !== 0 && !options.allowFail) {
     const detail = (result.stderr || result.stdout).trim().split("\n").slice(-3).join(" / ");
     throw new GitError(`git ${args[0] ?? ""} failed (${result.code ?? result.signal}): ${detail}`, result);
@@ -56,11 +58,27 @@ export async function remoteUrl(repo: string, remote: string): Promise<string | 
   return result.code === 0 ? out(result) : null;
 }
 
-/** The commit the night starts from: the remote's base branch after a fetch, or the local branch without a remote. */
-export async function resolveBase(repo: string, remote: string, branch: string, env: Record<string, string>): Promise<{ ref: string; sha: string }> {
+/**
+ * The commit the night starts from: the remote's base branch after a fetch, or the local branch without a remote. When
+ * the fetch cannot reach the remote, the last fetched copy of the remote branch stands in, and `offline` says why.
+ */
+export async function resolveBase(
+  repo: string,
+  remote: string,
+  branch: string,
+  env: Record<string, string>,
+): Promise<{ ref: string; sha: string; offline?: string }> {
   if (await hasRemote(repo, remote)) {
-    await git(repo, ["fetch", "--quiet", remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`], { env, timeoutMs: 600_000 });
     const ref = `${remote}/${branch}`;
+    const fetched = await git(repo, ["fetch", "--quiet", remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`], { env, timeoutMs: 600_000, allowFail: true });
+    if (fetched.code !== 0) {
+      const detail = (fetched.stderr || fetched.stdout).trim().split("\n").slice(-2).join(" / ");
+      const last = await revParse(repo, ref);
+      if (last) return { ref, sha: last, offline: `git fetch failed (${detail}); using the last fetched ${ref}` };
+      const local = await revParse(repo, branch);
+      if (local) return { ref: branch, sha: local, offline: `git fetch failed (${detail}); using the local ${branch}` };
+      throw new GitError(`git fetch failed (${fetched.code ?? fetched.signal}): ${detail}`, fetched);
+    }
     const sha = await revParse(repo, ref);
     if (sha) return { ref, sha };
   }
@@ -144,6 +162,11 @@ export async function commitOnce(
 /** Pushes the worktree's HEAD to `branch`. Never forces: a remote branch with other commits stops the push. */
 export async function pushBranch(dir: string, remote: string, branch: string, env: Record<string, string>): Promise<void> {
   await git(dir, ["push", "--quiet", "--porcelain", remote, `HEAD:refs/heads/${branch}`], { env, timeoutMs: 600_000 });
+}
+
+/** Pushes one commit to `branch` from the main checkout: how a fix held while the line was down goes out. Never forces. */
+export async function pushCommit(repo: string, remote: string, branch: string, sha: string, env: Record<string, string>): Promise<void> {
+  await git(repo, ["push", "--quiet", "--porcelain", remote, `${sha}:refs/heads/${branch}`], { env, timeoutMs: 600_000 });
 }
 
 /** A git-safe branch name for one issue on one night. */

@@ -1,6 +1,8 @@
+import { checkChange, type LocalAnalyzer, type LocalCheck } from "./analyzer.ts";
 import type { NightShiftConfig } from "./config.ts";
 import type { FileChange } from "./git.ts";
 import { changesSince } from "./git.ts";
+import type { FoundIssue } from "./state.ts";
 import { NEVER_PASS } from "./tirion.ts";
 import { execArgv, formatDuration, matchesAny } from "./util.ts";
 
@@ -20,6 +22,34 @@ export interface Inspection {
   readonly files: readonly FileChange[];
   readonly linesChanged: number;
   readonly tests: TestRun | null;
+  /** What SonarSource's analyzer on this machine made of the change, or null when it did not look. */
+  readonly local: LocalCheck | null;
+  /**
+   * Issues for Tirion to fix in another attempt, when the analyzer's findings were all that stood in the change's way:
+   * the new issues it brought in, and the original issue if it is still there.
+   */
+  readonly repairOf: readonly FoundIssue[];
+}
+
+export interface InspectTarget {
+  readonly rule: string;
+  readonly path: string;
+  readonly line: number | null;
+  readonly message: string;
+}
+
+const ANALYZER = "SonarSource's analyzer on this machine";
+
+/** Reasons the analyzer's check rejects a change. Empty when it found nothing wrong (or could not tell). */
+export function localProblems(local: LocalCheck, target: InspectTarget | null): string[] {
+  const problems: string[] = [];
+  if (local.unparsable.length) problems.push(`${ANALYZER} cannot parse the changed code any more (${local.unparsable.join("; ")})`);
+  if (local.targetGone === false && target) problems.push(`${ANALYZER} still finds ${target.rule.split(":").pop()} in ${target.path}`);
+  if (local.added.length) {
+    const found = local.added.map((i) => `${i.rule.split(":").pop()} at ${i.path}:${i.line ?? "?"}`).join(", ");
+    problems.push(`${ANALYZER} found ${local.added.length} new issue${local.added.length === 1 ? "" : "s"} in the change (${found})`);
+  }
+  return problems;
 }
 
 const SECRET_NAME = /TOKEN|SECRET|PASSWORD|API_KEY|WEBHOOK/i;
@@ -88,8 +118,10 @@ export function scopeProblems(changes: readonly FileChange[], issuePath: string,
 }
 
 /**
- * The Inspector's verdict on a change in a worktree: first the scope guard (cheap, deterministic), then the project's
- * tests, which must pass as they did on the base branch. Any reason rejects the change.
+ * The Inspector's verdict on a change in a worktree: the scope guard first (cheap, deterministic), then the project's
+ * tests, which must pass as they did on the base branch, then SonarSource's analyzer on this machine (when the crew has
+ * it), which must find the issue gone and nothing new. Any reason rejects the change. A change that passes its tests and
+ * fails only the analyzer can be repaired: its findings go back to Tirion.
  */
 export async function inspect(input: {
   worktree: string;
@@ -97,14 +129,30 @@ export async function inspect(input: {
   issuePath: string;
   config: Pick<NightShiftConfig, "guard" | "checks">;
   env?: NodeJS.ProcessEnv;
+  /** Leave out to skip the analyzer's check; null records that the analyzer is not installed. */
+  analyzer?: LocalAnalyzer | null;
+  /** The issue the change should remove; null for work that is not about one issue. */
+  target?: InspectTarget | null;
 }): Promise<Inspection> {
   const files = await changesSince(input.worktree, input.sinceSha);
   const linesChanged = files.reduce((sum, c) => sum + c.added + c.removed, 0);
   const reasons = scopeProblems(files, input.issuePath, input.config.guard);
-  if (reasons.length > 0) return { accepted: false, reasons, files, linesChanged, tests: null };
+  if (reasons.length > 0) return { accepted: false, reasons, files, linesChanged, tests: null, local: null, repairOf: [] };
   const tests = await runCommand(input.worktree, input.config.checks.test, input.config.checks.timeoutSeconds, input.env);
   if (!tests.passed) {
     reasons.push(tests.timedOut ? `the tests timed out (${tests.summary})` : `the tests went from green to red (${tests.summary})`);
   }
-  return { accepted: reasons.length === 0, reasons, files, linesChanged, tests };
+  const target = input.target ?? null;
+  let local: LocalCheck | null = null;
+  let repairOf: FoundIssue[] = [];
+  if (input.analyzer !== undefined) {
+    local = await checkChange(input.analyzer, { worktree: input.worktree, baseSha: input.sinceSha, paths: files.map((f) => f.path), target });
+    const problems = localProblems(local, target);
+    reasons.push(...problems);
+    if (problems.length > 0 && tests.passed && local.unparsable.length === 0) {
+      const still = local.targetGone === false && target ? [{ rule: target.rule, path: target.path, line: target.line, message: target.message }] : [];
+      repairOf = [...still, ...local.added];
+    }
+  }
+  return { accepted: reasons.length === 0, reasons, files, linesChanged, tests, local, repairOf };
 }

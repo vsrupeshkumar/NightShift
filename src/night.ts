@@ -1,13 +1,17 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { sharedAnalyzer } from "./analyzer.ts";
 import { vortexEnv, type NightShiftConfig, type Secrets } from "./config.ts";
 import { gitAuthEnv, prepareWorktree, remoteUrl, resolveBase, branchName, git } from "./git.ts";
 import { GitHubClient } from "./github.ts";
 import { runCommand } from "./inspector.ts";
+import { Lineman } from "./lineman.ts";
 import { makeRedactor, NightLog } from "./log.ts";
 import { scribeModel } from "./model.ts";
 import { parkingHooks, type ParkSpec } from "./park.ts";
+import { ResilientSonar } from "./offline.ts";
 import { plan as makePlan } from "./planner.ts";
+import { releaseHeld, type ReleaseDeps } from "./release.ts";
 import { writeReport } from "./report.ts";
 import { SonarClient, type SonarApi } from "./sonar.ts";
 import {
@@ -30,7 +34,7 @@ export const EXIT_OK = 0;
 export const EXIT_FAILED = 1;
 export const EXIT_LOCKED = 3;
 
-const FINAL: readonly ItemStatus[] = ["shipped", "rejected", "gate-failed", "error", "not-started", "merged", "confirmed", "closed", "awaiting-gate"];
+const FINAL: readonly ItemStatus[] = ["shipped", "rejected", "gate-failed", "error", "not-started", "merged", "confirmed", "closed", "awaiting-gate", "held"];
 
 export interface NightOptions {
   readonly config: NightShiftConfig;
@@ -166,7 +170,34 @@ async function shift(options: NightOptions, tookOverFrom: number | null, round: 
     );
   }
 
-  const sonar = options.sonar ?? new SonarClient({ url: config.sonar.url, projectKey: config.sonar.projectKey, organization: config.sonar.organization, token: options.secrets.sonarToken });
+  night.outages ??= [];
+  const lineman = new Lineman({
+    probes: [
+      `${config.sonar.url.replace(/\/+$/, "")}/api/server/version`,
+      ...(config.publish.mode === "github" ? [config.repo.githubApiUrl.replace(/\/+$/, "")] : []),
+    ],
+    timeoutMs: config.offline.probeSeconds * 1_000,
+    outages: night.outages,
+    say: (message, kind) => log.line("Lineman", message, kind),
+    save,
+  });
+  const analyzer = await sharedAnalyzer();
+  if (!analyzer) log.line("Inspector", "SonarSource's analyzer (eslint-plugin-sonarjs) is not installed here; fixes are checked by tests and SonarQube's gate only.", "warning");
+  const sonar = new ResilientSonar(
+    options.sonar ?? new SonarClient({ url: config.sonar.url, projectKey: config.sonar.projectKey, organization: config.sonar.organization, token: options.secrets.sonarToken }),
+    {
+      cacheDir: join(config.stateDir, "sonar-cache"),
+      projectKey: config.sonar.projectKey,
+      sonarUrl: config.sonar.url,
+      issues: config.offline.issues,
+      analyzer,
+      lineman,
+      base: () => (night.base ? { root: paths.baseWorktree, sha: night.base.sha } : null),
+      include: config.rules.include,
+      exclude: [...config.rules.exclude, ...config.guard.testPaths, ...config.guard.protectedPaths],
+      say: (message) => log.line("Dispatcher", message, "issues-offline"),
+    },
+  );
   const github =
     config.publish.mode === "github" && config.repo.github && options.secrets.githubToken
       ? new GitHubClient({ repo: config.repo.github, token: options.secrets.githubToken, apiUrl: config.repo.githubApiUrl })
@@ -183,7 +214,7 @@ async function shift(options: NightOptions, tookOverFrom: number | null, round: 
   try {
     if (night.phase === "planning") {
       if (stale) night.phase = "reporting";
-      else await planNight(night, { config, sonar, trust, log, save, paths, gitEnv, env });
+      else await planNight(night, { config, sonar, trust, log, save, paths, gitEnv, env, lineman });
       save();
     }
     if (night.phase === "working") {
@@ -201,14 +232,16 @@ async function shift(options: NightOptions, tookOverFrom: number | null, round: 
         baseTests: night.base?.tests ?? { command: config.checks.test.join(" "), code: 0, passed: true, timedOut: false, durationMs: 0, summary: "unknown", tail: "" },
         gitEnv,
         tirionEnv: vortexEnv(config, options.secrets, env),
+        ...(config.offline.analyzer ? { analyzer } : {}),
+        lineman,
         hooks: options.hooks ?? (options.park ? parkingHooks(options.park, paths.parked, log) : undefined),
       };
-      await work(night, crew, save);
+      await work(night, crew, save, { config, sonar, github, trust, log, save, lineman, gitEnv });
       night.phase = "patrol";
       save();
     }
     if (night.phase === "patrol") {
-      await patrol(night, { config, sonar, github, trust, log, save });
+      await patrol(night, { config, sonar, github, trust, log, save, lineman, gitEnv });
       night.phase = "reporting";
       save();
     }
@@ -243,7 +276,8 @@ async function shift(options: NightOptions, tookOverFrom: number | null, round: 
 
 interface PlanDeps {
   readonly config: NightShiftConfig;
-  readonly sonar: SonarApi;
+  readonly sonar: ResilientSonar;
+  readonly lineman: Lineman;
   readonly trust: TrustLedger;
   readonly log: NightLog;
   readonly save: () => void;
@@ -256,6 +290,10 @@ async function planNight(night: NightState, deps: PlanDeps): Promise<void> {
   const { config, sonar, trust, log, save, paths } = deps;
   if (!night.base) {
     const base = await resolveBase(config.repo.path, config.repo.remote, config.repo.baseBranch, deps.gitEnv);
+    if (base.offline) {
+      deps.lineman.down(base.offline);
+      night.notes.push(`The crew could not fetch ${config.repo.baseBranch}: ${base.offline}.`);
+    }
     await prepareWorktree(config.repo.path, paths.baseWorktree, `night-shift/${night.id}/base`, base.sha);
     if (config.checks.setup) {
       const setup = await runCommand(paths.baseWorktree, config.checks.setup, config.checks.timeoutSeconds, deps.env);
@@ -282,6 +320,8 @@ async function planNight(night: NightState, deps: PlanDeps): Promise<void> {
     considered: plan.considered,
     budget: plan.budget,
     skipped: plan.skipped.map(({ issue, code, reason }) => ({ key: issue.key, rule: issue.rule, path: issue.path, line: issue.line, severity: issue.severity, code, reason })),
+    source: sonar.source,
+    sourceNote: sonar.sourceNote,
   };
   night.items = plan.picked.map(({ issue, risk, trust: mean }) => ({
     key: issue.key,
@@ -299,7 +339,7 @@ async function planNight(night: NightState, deps: PlanDeps): Promise<void> {
   night.phase = "working";
   log.line(
     "Dispatcher",
-    `${issues.length} open issues; picked ${plan.picked.length} for ${plan.budget.used} of ${plan.budget.total} risk points, left ${plan.skipped.length} for reasons in the report.`,
+    `${issues.length} open issues${sonar.source === "sonarqube" ? "" : ` (from ${sonar.source === "snapshot" ? "SonarQube's snapshot on this machine" : "SonarSource's analyzer on this machine"})`}; picked ${plan.picked.length} for ${plan.budget.used} of ${plan.budget.total} risk points, left ${plan.skipped.length} for reasons in the report.`,
     "planned",
     { picked: plan.picked.map((p) => p.issue.key), skipped: plan.skipped.length },
   );
@@ -317,11 +357,13 @@ function minutesLeft(night: NightState): number {
 /** The note on items the crew left because Tirion could not reach a model; every later attempt would fail the same way. */
 export const NO_MODEL_NOTE = "Not started: Tirion could not reach a model earlier tonight. Set up a provider in Tirion (night-shift doctor checks it).";
 
-async function work(night: NightState, crew: Crew, save: () => void): Promise<void> {
+async function work(night: NightState, crew: Crew, save: () => void, release: ReleaseDeps): Promise<void> {
   const { config, log } = crew;
   let noModel = false;
   for (const item of night.items) {
     if (FINAL.includes(item.status)) continue;
+    // Between fixes, whatever the crew held while the line was down goes out, if the line is back.
+    await releaseHeld(night, release);
     if (noModel) {
       item.status = "not-started";
       item.note = NO_MODEL_NOTE;
@@ -392,12 +434,16 @@ async function work(night: NightState, crew: Crew, save: () => void): Promise<vo
         log.line("Watchman", "Tirion could not reach a model, so the crew stops taking fixes tonight instead of failing each one the same way.", "no-model");
         break;
       }
-      const canRepair = outcome.verdict === "gate-failed" && outcome.newIssues.length > 0 && n < config.budget.maxAttempts && minutesLeft(night) > 0;
+      // SonarQube's gate failing on new issues, or SonarSource's analyzer here turning the change down for them alone,
+      // sends Tirion back with the issues in its brief, while attempts and night are left.
+      const repairable = outcome.verdict === "gate-failed" || outcome.verdict === "rejected";
+      const canRepair = repairable && outcome.newIssues.length > 0 && n < config.budget.maxAttempts && minutesLeft(night) > 0;
       if (!canRepair) break;
       const found = outcome.newIssues.map((i) => `${i.rule.split(":").pop()} at ${i.path}${i.line ? `:${i.line}` : ""}`).join(", ");
+      const finder = outcome.verdict === "rejected" ? "SonarSource's analyzer on this machine" : "SonarQube";
       log.line(
         "Dispatcher",
-        `SonarQube found ${outcome.newIssues.length} new issue${outcome.newIssues.length === 1 ? "" : "s"} in the fix for ${label(item.issue)} (${found}); sending Tirion back for repair attempt ${n + 1}.`,
+        `${finder} found ${outcome.newIssues.length} ${outcome.verdict === "rejected" ? "" : "new "}issue${outcome.newIssues.length === 1 ? "" : "s"} in the fix for ${label(item.issue)} (${found}); sending Tirion back for repair attempt ${n + 1}.`,
         "repair",
       );
     }
@@ -411,6 +457,8 @@ interface PatrolDeps {
   readonly trust: TrustLedger;
   readonly log: NightLog;
   readonly save: () => void;
+  readonly lineman?: Lineman | null;
+  readonly gitEnv?: Record<string, string>;
 }
 
 async function patrol(night: NightState, deps: PatrolDeps): Promise<void> {
@@ -428,6 +476,8 @@ async function patrol(night: NightState, deps: PatrolDeps): Promise<void> {
 export async function patrolOnce(night: NightState, deps: PatrolDeps): Promise<void> {
   const { sonar, github, trust, log, save, config } = deps;
   const changed: string[] = [];
+  const released = await releaseHeld(night, { ...deps, lineman: deps.lineman ?? null, gitEnv: deps.gitEnv ?? {} });
+  if (released) changed.push(`released ${released} held fix${released === 1 ? "" : "es"}`);
   for (const item of night.items) {
     const pr = item.pr;
     try {

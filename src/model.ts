@@ -28,6 +28,8 @@ export interface PrFacts {
   readonly issue: IssueFacts;
   readonly attempt: number;
   readonly repairOf: readonly { rule: string; path: string; line: number | null; message: string }[];
+  /** Who found the issues a repair attempt fixes: SonarQube's gate, or SonarSource's analyzer on this machine. */
+  readonly repairFoundBy?: string;
   readonly tirion: { readonly status: string; readonly outcome: string | null; readonly seconds: number; readonly note: string };
   readonly change: { readonly files: readonly { path: string; added: number; removed: number }[]; readonly lines: number };
   readonly inspection: {
@@ -36,6 +38,8 @@ export interface PrFacts {
     readonly testCommand: string;
     readonly testsBefore: string;
     readonly testsAfter: string;
+    /** SonarSource's analyzer on this machine: which version, and what it found. */
+    readonly analyzer?: string;
   };
 }
 
@@ -45,6 +49,10 @@ export interface MorningFacts {
   readonly hours: string;
   readonly shipped: number;
   readonly awaitingGate: number;
+  /** Fixes committed on this machine while the line was down, waiting to go out. */
+  readonly held?: number;
+  /** Minutes the line to SonarQube or GitHub was down tonight. */
+  readonly lineDownMinutes?: number;
   readonly rejected: number;
   readonly gateFailed: number;
   readonly crewErrors: number;
@@ -115,12 +123,18 @@ export function writePrOffline(facts: PrFacts): string {
   lines.push(`**What SonarQube flagged.** \`${issue.rule}\` (${issue.ruleName}) at ${where(issue)}: ${issue.message}`, "");
   if (facts.repairOf.length > 0) {
     const found = facts.repairOf.map((i) => `\`${i.rule}\` at ${where(i)}`).join(", ");
-    lines.push(`**Repair attempt ${facts.attempt}.** SonarQube found ${plural(facts.repairOf.length, "new issue")} in the previous attempt (${found}); this attempt fixes ${facts.repairOf.length === 1 ? "it" : "them"} too.`, "");
+    const them = facts.repairOf.length === 1 ? "it" : "them";
+    lines.push(
+      facts.repairFoundBy && facts.repairFoundBy !== "SonarQube"
+        ? `**Repair attempt ${facts.attempt}.** ${facts.repairFoundBy} found ${plural(facts.repairOf.length, "issue")} in the previous attempt (${found}), so it was not kept; this attempt avoids ${them}.`
+        : `**Repair attempt ${facts.attempt}.** SonarQube found ${plural(facts.repairOf.length, "new issue")} in the previous attempt (${found}); this attempt fixes ${them} too.`,
+      "",
+    );
   }
   lines.push(
     `**What changed.** Tirion edited ${files}, ${plural(change.lines, "line")} in all.${tirion.note ? ` Its note: "${tirion.note}"` : ""}`,
     "",
-    `**What is proven.** The tests (\`${inspection.testCommand}\`) ${inspection.testsBefore === "passed" && inspection.testsAfter === "passed" ? "passed before and after the change" : `were ${inspection.testsBefore} before and ${inspection.testsAfter} after`}. Only allowed files changed, within the size limit.`,
+    `**What is proven.** The tests (\`${inspection.testCommand}\`) ${inspection.testsBefore === "passed" && inspection.testsAfter === "passed" ? "passed before and after the change" : `were ${inspection.testsBefore} before and ${inspection.testsAfter} after`}. Only allowed files changed, within the size limit.${inspection.analyzer ? ` SonarSource's rules, run on this machine (${inspection.analyzer.replace(/\.$/, "")}).` : ""}`,
     "",
     "**What is not proven yet.** SonarQube's quality gate on this pull request decides whether it is ready. Night Shift never merges; a person does.",
   );
@@ -137,6 +151,11 @@ export function writeMorningOffline(facts: MorningFacts): string {
   }
   const shipped = facts.shipped === 0 ? "No fix passed SonarQube's gate" : `${plural(facts.shipped, "fix", "fixes")} passed SonarQube's gate and wait for your review`;
   parts.push(`${shipped}${facts.awaitingGate ? `; ${facts.awaitingGate} still wait for SonarQube to analyze them` : ""}.`);
+  if (facts.lineDownMinutes) {
+    parts.push(
+      `The line to SonarQube and GitHub was down for ${plural(facts.lineDownMinutes, "minute")}; the crew kept working on this machine${facts.held ? ` and holds ${plural(facts.held, "finished fix", "finished fixes")} until it is back` : ""}.`,
+    );
+  } else if (facts.held) parts.push(`${plural(facts.held, "finished fix", "finished fixes")} ${facts.held === 1 ? "waits" : "wait"} on this machine to go out.`);
   if (facts.rejected) parts.push(`The Inspector stopped ${plural(facts.rejected, "fix", "fixes")} before anything was pushed.`);
   if (facts.benchedRules.length) parts.push(`The crew sat out ${facts.benchedRules.join(", ")}: its record on ${facts.benchedRules.length === 1 ? "that rule" : "those rules"} is too poor to try unattended.`);
   if (facts.plugsPulled) {

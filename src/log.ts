@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { clockTime } from "./util.ts";
 
-export type Actor = "Watchman" | "Dispatcher" | "Fixer" | "Inspector" | "Courier" | "Scribe" | "Supervisor";
+export type Actor = "Watchman" | "Dispatcher" | "Fixer" | "Inspector" | "Courier" | "Scribe" | "Lineman" | "Supervisor";
 
 export interface LogEvent {
   readonly at: string;
