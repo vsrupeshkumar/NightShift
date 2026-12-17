@@ -21,7 +21,7 @@ import {
   type Outage,
 } from "./state.ts";
 import { summarize, type RuleTrust, type TrustEvent, type TrustLedger } from "./trust.ts";
-import { clockTime, formatDuration, plural, readJsonLines } from "./util.ts";
+import { clockTime, formatDuration, plural, readJsonLines, spot } from "./util.ts";
 
 export interface Resilience {
   readonly processes: number;
@@ -84,7 +84,7 @@ export function sourceWords(source: IssueSource | undefined): string {
   }
 }
 
-export const itemLabel = (item: NightItem): string => `${item.issue.rule.split(":").pop()} in ${item.issue.path}${item.issue.line ? `:${item.issue.line}` : ""}`;
+export const itemLabel = (item: NightItem): string => `${item.issue.rule.split(":").pop()} in ${spot(item.issue)}`;
 
 export function buildReportData(input: {
   night: NightState;
@@ -368,7 +368,7 @@ export function renderMarkdown(data: ReportData): string {
     night.items.forEach((item, i) => {
       const last = item.attempts.at(-1)?.outcome;
       out.push(
-        `| ${i + 1} | ${cell(`${item.issue.path}${item.issue.line ? `:${item.issue.line}` : ""}: ${item.issue.message}`)} | \`${item.issue.rule}\` | ${statusWord(item.status)} | ${item.attempts.length} | ${cell(last?.tests.after ?? "–")} | ${item.gate?.state ?? "–"} | ${cell(prLabel(item.pr))} | ${last ? `[receipt](receipts/${last.receipt.split("/").pop()})` : "–"} |`,
+        `| ${i + 1} | ${cell(`${spot(item.issue)}: ${item.issue.message}`)} | \`${item.issue.rule}\` | ${statusWord(item.status)} | ${item.attempts.length} | ${cell(last?.tests.after ?? "–")} | ${item.gate?.state ?? "–"} | ${cell(prLabel(item.pr))} | ${last ? `[receipt](receipts/${last.receipt.split("/").pop()})` : "–"} |`,
       );
     });
     out.push("");
@@ -439,7 +439,8 @@ export async function writeReport(input: {
   trust: TrustLedger;
   scribe: ScribeModel;
   env: NodeJS.ProcessEnv;
-  deliver: boolean;
+  /** Post the summary to the configured webhooks; an object picks the channels (a retry skips those already sent). */
+  deliver: boolean | { readonly slack: boolean; readonly discord: boolean };
 }): Promise<{ markdownPath: string; htmlPath: string; delivered: { slack: string; discord: string } | null }> {
   const { night, config, paths } = input;
   const trustEvents = await input.trust.events();
@@ -451,7 +452,9 @@ export async function writeReport(input: {
   writeFileSync(paths.reportHtml, renderHtml(data));
   let delivered: { slack: string; discord: string } | null = null;
   if (input.deliver) {
-    const targets = deliveryTargets(input.env, config.report.slackWebhookEnv, config.report.discordWebhookEnv);
+    const all = deliveryTargets(input.env, config.report.slackWebhookEnv, config.report.discordWebhookEnv);
+    const only = input.deliver === true ? { slack: true, discord: true } : input.deliver;
+    const targets = { slack: only.slack ? all.slack : null, discord: only.discord ? all.discord : null };
     if (targets.slack || targets.discord) delivered = await deliverSummary(targets, renderSummary(data, relative(config.repo.path, paths.reportMd)));
     else delivered = { slack: "skipped", discord: "skipped" };
   }

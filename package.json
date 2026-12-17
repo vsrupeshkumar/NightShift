@@ -16,6 +16,7 @@
     "live:plan": "node src/cli.ts plan -c examples/live/config.json",
     "demo": "node src/cli.ts demo",
     "demo:plug": "node src/cli.ts demo --pull-the-plug",
+    "demo:cable": "node src/cli.ts demo --cut-the-cable",
     "doctor": "node src/cli.ts doctor",
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-reporter=spec \"test/**/*.test.ts\"",

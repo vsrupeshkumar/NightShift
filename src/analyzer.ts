@@ -6,7 +6,7 @@ import type { IssueType, Severity } from "./config.ts";
 import { git } from "./git.ts";
 import type { RuleInfo, SonarIssue } from "./sonar.ts";
 import type { FoundIssue } from "./state.ts";
-import { errorMessage } from "./util.ts";
+import { errorMessage, plural } from "./util.ts";
 
 /**
  * SonarSource's analyzer on this machine: the rules SonarQube runs on JavaScript and TypeScript, published by
@@ -190,30 +190,40 @@ export class LocalAnalyzer {
     for (let tries = 0; tries < 8; tries++) {
       try {
         const [result] = await this.linter(root).lintText(text, { filePath: join(root, path) });
-        const messages = result?.messages ?? [];
-        const fatal = messages.find((m) => m.fatal);
-        if (fatal) return { path, findings: [], skipped: `it does not parse (line ${fatal.line}: ${fatal.message})` };
-        const lines = text.split("\n");
-        const findings: Finding[] = [];
-        for (const m of messages) {
-          const check = m.ruleId?.startsWith("sonarjs/") ? m.ruleId.slice("sonarjs/".length) : null;
-          const meta = check ? this.table.get(check) : undefined;
-          if (!check || !meta) continue;
-          const lineText = (lines[m.line - 1] ?? "").trim();
-          // SonarQube ignores every issue on a line that carries a NOSONAR comment.
-          if (lineText.includes("NOSONAR")) continue;
-          findings.push({ rule: `${languageOf(path)}:${meta.sonarKey}`, sonarKey: meta.sonarKey, check, path, line: m.line, message: m.message, problem: meta.problem, lineText });
-        }
-        return { path, findings, skipped: null };
+        return this.analysisOf(path, text, result?.messages ?? []);
       } catch (error) {
         const message = errorMessage(error);
-        const crashed = /Rule: "sonarjs\/([\w-]+)"/.exec(message)?.[1];
-        if (!crashed || this.broken.has(crashed)) return { path, findings: [], skipped: `the analyzer failed on it: ${message.split("\n")[0]}` };
-        this.broken.add(crashed);
-        this.linters.clear();
+        if (!this.setAside(message)) return { path, findings: [], skipped: `the analyzer failed on it: ${message.split("\n")[0]}` };
       }
     }
     return { path, findings: [], skipped: "the analyzer failed on it" };
+  }
+
+  /** ESLint's messages for one file as SonarQube would report them. */
+  private analysisOf(path: string, text: string, messages: readonly LintMessage[]): FileAnalysis {
+    const fatal = messages.find((m) => m.fatal);
+    if (fatal) return { path, findings: [], skipped: `it does not parse (line ${fatal.line}: ${fatal.message})` };
+    const lines = text.split("\n");
+    const findings: Finding[] = [];
+    for (const m of messages) {
+      const check = m.ruleId?.startsWith("sonarjs/") ? m.ruleId.slice("sonarjs/".length) : null;
+      const meta = check ? this.table.get(check) : undefined;
+      if (!check || !meta) continue;
+      const lineText = (lines[m.line - 1] ?? "").trim();
+      // SonarQube ignores every issue on a line that carries a NOSONAR comment.
+      if (lineText.includes("NOSONAR")) continue;
+      findings.push({ rule: `${languageOf(path)}:${meta.sonarKey}`, sonarKey: meta.sonarKey, check, path, line: m.line, message: m.message, problem: meta.problem, lineText });
+    }
+    return { path, findings, skipped: null };
+  }
+
+  /** Sets aside a rule that crashed the analyzer, so the next try runs without it. False when no rule can be blamed. */
+  private setAside(message: string): boolean {
+    const crashed = /Rule: "sonarjs\/([\w-]+)"/.exec(message)?.[1];
+    if (!crashed || this.broken.has(crashed)) return false;
+    this.broken.add(crashed);
+    this.linters.clear();
+    return true;
   }
 
   /** Analyzes files as they are on disk under `root`. Missing files are left out. */
@@ -366,54 +376,69 @@ const NOT_RUN = (analyzer: string, note: string): LocalCheck => ({
   note,
 });
 
+interface ChangeInput {
+  readonly worktree: string;
+  readonly baseSha: string;
+  readonly paths: readonly string[];
+  readonly target: { rule: string; path: string; line: number | null; message: string } | null;
+}
+
+interface Tally {
+  readonly added: FoundIssue[];
+  readonly skipped: string[];
+  readonly unparsable: string[];
+  removed: number;
+  targetFound: boolean;
+  targetGone: boolean | null;
+}
+
+/** Reads one changed file as it was at `baseSha` and as it is in the worktree, and adds what changed to the tally. */
+async function checkFile(analyzer: LocalAnalyzer, input: ChangeInput, path: string, tally: Tally): Promise<void> {
+  const shown = await git(input.worktree, ["show", `${input.baseSha}:${path}`], { allowFail: true, keepChars: 20_000_000 });
+  const before = shown.code === 0 ? await analyzer.analyzeText(input.worktree, path, shown.stdout) : { path, findings: [], skipped: null };
+  const full = join(input.worktree, path);
+  const after = existsSync(full) ? await analyzer.analyzeText(input.worktree, path, readFileSync(full, "utf8")) : { path, findings: [], skipped: null };
+  if (after.skipped) {
+    if (!before.skipped && after.skipped.startsWith("it does not parse")) tally.unparsable.push(`${path} (${after.skipped.replace("it does not parse ", "")})`);
+    else tally.skipped.push(`${path}: ${after.skipped}`);
+    return;
+  }
+  const tracked = track(before.findings, after.findings);
+  tally.removed += tracked.removed.length;
+  for (const f of tracked.added) tally.added.push({ rule: f.rule, path: f.path, line: f.line, message: f.message });
+  if (input.target?.path !== path || before.skipped) return;
+  const target = findTarget(before.findings, input.target);
+  if (!target) return;
+  tally.targetFound = true;
+  // Two findings can be alike in all but position (two nested ternaries on one line, say). The one SonarQube meant
+  // cannot be told apart, so any of them going counts: SonarQube's gate has the last word either way.
+  tally.targetGone = tracked.removed.some((f) => group(f) === group(target));
+}
+
+/** The analyzer's verdict in a line. */
+function verdictNote(tally: Tally, hasTarget: boolean): string {
+  const parts: string[] = [];
+  if (tally.targetGone === true) parts.push("the issue is gone");
+  else if (tally.targetGone === false) parts.push("the issue is still there");
+  else if (hasTarget) parts.push("the analyzer does not see the issue itself, so SonarQube's gate decides whether it is fixed");
+  if (tally.unparsable.length) parts.push(`no longer parses: ${tally.unparsable.join("; ")}`);
+  parts.push(tally.added.length ? plural(tally.added.length, "new issue") : "no new issues");
+  if (tally.removed) parts.push(`${tally.removed} fewer in all`);
+  if (tally.skipped.length) parts.push(`not analyzed: ${tally.skipped.join("; ")}`);
+  return parts.join("; ");
+}
+
 /**
  * The analyzer's verdict on a change: it reads each changed file as it was at `baseSha` and as it is in the worktree,
  * then says whether the target issue is gone and what new issues came in. Nothing here needs the network.
  */
-export async function checkChange(
-  analyzer: LocalAnalyzer | null,
-  input: { worktree: string; baseSha: string; paths: readonly string[]; target: { rule: string; path: string; line: number | null; message: string } | null },
-): Promise<LocalCheck> {
+export async function checkChange(analyzer: LocalAnalyzer | null, input: ChangeInput): Promise<LocalCheck> {
   if (!analyzer) return NOT_RUN("none", "SonarSource's analyzer is not installed on this machine.");
   const name = `eslint-plugin-sonarjs ${analyzer.version}`;
   const paths = input.paths.filter(analyzable);
   if (paths.length === 0) return NOT_RUN(name, "No JavaScript or TypeScript file changed.");
-  const added: FoundIssue[] = [];
-  const skipped: string[] = [];
-  const unparsable: string[] = [];
-  let removed = 0;
-  let targetFound = false;
-  let targetGone: boolean | null = null;
-  for (const path of paths) {
-    const shown = await git(input.worktree, ["show", `${input.baseSha}:${path}`], { allowFail: true, keepChars: 20_000_000 });
-    const before = shown.code === 0 ? await analyzer.analyzeText(input.worktree, path, shown.stdout) : { path, findings: [], skipped: null };
-    const full = join(input.worktree, path);
-    const after = existsSync(full) ? await analyzer.analyzeText(input.worktree, path, readFileSync(full, "utf8")) : { path, findings: [], skipped: null };
-    if (after.skipped) {
-      if (!before.skipped && after.skipped.startsWith("it does not parse")) unparsable.push(`${path} (${after.skipped.replace("it does not parse ", "")})`);
-      else skipped.push(`${path}: ${after.skipped}`);
-      continue;
-    }
-    const tracked = track(before.findings, after.findings);
-    removed += tracked.removed.length;
-    for (const f of tracked.added) added.push({ rule: f.rule, path: f.path, line: f.line, message: f.message });
-    if (input.target && input.target.path === path && !before.skipped) {
-      const target = findTarget(before.findings, input.target);
-      if (target) {
-        targetFound = true;
-        // Two findings can be alike in all but position (two nested ternaries on one line, say). The one SonarQube
-        // meant cannot be told apart, so any of them going counts: SonarQube's gate has the last word either way.
-        targetGone = tracked.removed.some((f) => group(f) === group(target));
-      }
-    }
-  }
-  const parts: string[] = [];
-  if (targetGone === true) parts.push("the issue is gone");
-  else if (targetGone === false) parts.push("the issue is still there");
-  else if (input.target) parts.push("the analyzer does not see the issue itself, so SonarQube's gate decides whether it is fixed");
-  if (unparsable.length) parts.push(`no longer parses: ${unparsable.join("; ")}`);
-  parts.push(added.length ? `${added.length} new issue${added.length === 1 ? "" : "s"}` : "no new issues");
-  if (removed) parts.push(`${removed} fewer in all`);
-  if (skipped.length) parts.push(`not analyzed: ${skipped.join("; ")}`);
-  return { ran: true, analyzer: name, files: paths.length - skipped.length, targetFound, targetGone, added, removed, unparsable, note: parts.join("; ") };
+  const tally: Tally = { added: [], skipped: [], unparsable: [], removed: 0, targetFound: false, targetGone: null };
+  for (const path of paths) await checkFile(analyzer, input, path, tally);
+  const { added, removed, unparsable, targetFound, targetGone } = tally;
+  return { ran: true, analyzer: name, files: paths.length - tally.skipped.length, targetFound, targetGone, added, removed, unparsable, note: verdictNote(tally, input.target !== null) };
 }

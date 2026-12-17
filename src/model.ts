@@ -1,6 +1,6 @@
 import { createProviderFromModel } from "@future-agi/omega-core";
 import type { ModelProvider, ModelRequest, ModelResponse } from "@future-agi/omega-core";
-import { plural } from "./util.ts";
+import { plural, spot } from "./util.ts";
 
 export const OFFLINE_MODEL_ID = "night-shift:offline-scribe";
 
@@ -101,7 +101,7 @@ export function readFacts(request: ModelRequest): ScribeFacts | null {
   return null;
 }
 
-const where = (issue: { path: string; line: number | null }): string => `\`${issue.path}${issue.line ? `:${issue.line}` : ""}\``;
+const where = (issue: { path: string; line: number | null }): string => `\`${spot(issue)}\``;
 
 export function writePrOffline(facts: PrFacts): string {
   const { issue, change, inspection, tirion } = facts;

@@ -19,8 +19,8 @@
   line-based edits in the stand-in) or a regex that cannot backtrack (`[^<>]` for tags, ` ?\n ?` after spaces collapse).
 - All SonarJS rules that fired on `test/` have scope "Main" in the rule metadata, so SonarQube does not apply them to
   the files under `sonar.tests`. Only `src/` findings count.
-- typescript-eslint needs TypeScript 5's JS API, and this project builds with TypeScript 7, so the pre-flight runs from
-  a scratch folder with its own `typescript@5.9` rather than as a project dependency.
+- typescript-eslint does not support TypeScript 7's JS API. The project pins TypeScript 6.0.3, the newest it supports,
+  so `eslint-plugin-sonarjs` and its parser are ordinary dependencies and the pre-flight scan uses the project's own.
 - HawkScan (DAST) does not apply: Night Shift is a CLI with no web app to scan, and no `HAWK_API_KEY` is set.
 
 ## Real-service checks (2026-12-16)
@@ -42,3 +42,17 @@
 - Tirion sends usage data to `events.sonardata.io` by default; this session's network blocked it with no effect on the run.
 - Network secrets cannot be saved for Anthropic's hosts; a Claude API key could only go in an environment variable. The
   user declined to provide a model key, so no real fix was run.
+
+## The line going down (2026-12-17)
+
+- The crew cannot see a cut, only its next call failing, and the SonarQube client retries 3 times (1 s, 2 s, 4 s) before
+  it gives up: the first outage was noticed about 7 s after the call began. Outages are now dated from the start of the
+  call that failed, and while the line is down calls fail at once instead of sitting through the retries again.
+- A held fix released on patrol had its gate asked once; when that gate failed there was no repair, so a night with
+  an outage could end worse than the same night with the line up, depending on timing. While the crew works, a release
+  now waits for the gate as the gate step does, and a failed gate queues a repair attempt with SonarQube's findings.
+- Node's `fetch` reuses keep-alive connections, so refusing new connections alone would leave the crew's open one
+  working; the simulator's cut also drops every open connection.
+- SonarSource's S3800 flagged a function that returned `false` or an object; S5852 flagged `/\/+$/` on probe URLs
+  (replaced by `trimTrailingSlashes`). Six nested ternaries (S3358) went, and the functions this round pushed over the
+  complexity limit (S3776) were split up: 28 at the first scan, 20 now, the same 20 that predate this round.

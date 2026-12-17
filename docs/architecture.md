@@ -25,8 +25,9 @@ crew exits unexpectedly more than five times in 30 minutes, the Supervisor gives
 1. **planning**: resolve the base commit (the remote's branch after a fetch), run the tests on it (a red base stops
    the night), read open issues from SonarQube, and let the planner (src/planner.ts) pick tonight's within the risk
    budget, the per-file cap and the trust ledger's bench.
-2. **working**: one Omega workflow run per attempt per issue (src/workflow.ts). If the gate fails, a repair attempt
-   follows, while attempts and time remain.
+2. **working**: one Omega workflow run per attempt per issue (src/workflow.ts). If the gate fails, or SonarSource's
+   rules on this machine turn the change down, a repair attempt follows, while attempts and time remain. Between
+   issues, fixes held while the line was down go out; with only held fixes left, the crew waits for the line.
 3. **patrol**: until `night.end`, re-check gates still pending, notice PRs that people merged or closed, and ask
    SonarQube whether merged fixes are gone from the main branch.
 4. **reporting**: the Scribe writes the SBAR handover (src/report.ts, src/report-html.ts), which can be delivered to
@@ -42,7 +43,7 @@ and a journal in `FileOmegaDurableTaskJournalStore`:
 |---|---|---|---|
 | brief | `toolStep` | Dispatcher | Writes Tirion's brief: the issue, the code around it, the rule, what SonarQube found last time, and the limits |
 | fix | `toolStep` | Fixer | Resets the worktree to the attempt's start commit, then runs Tirion headless (`--prompt-permission-mode fail-on-ask --format result-json`) with an allow-listed environment |
-| inspect | `toolStep` | Inspector | Scope guard, then the tests, compared with the base's result |
+| inspect | `toolStep` | Inspector | Scope guard, then the tests, compared with the base's result, then SonarSource's rules (`eslint-plugin-sonarjs`) on the base and the change, on this machine |
 | explain | `agentStep` | Scribe | Explains the change for the reviewer, through the configured model or the offline writer |
 | commit | `toolStep` | Courier | One commit per attempt, with `Night-Shift-Run` and `Night-Shift-Issue` trailers |
 | publish | `toolStep` | Courier | Pushes, then opens or updates the draft PR. Local mode keeps the branch local |
@@ -80,6 +81,30 @@ reads the lines in order for each run and step:
 `--park-at <point>:<step>` lets a drill stop a crew at an exact instant (`work`, `saved` or `journaled`) so the
 Supervisor can pull the plug there. The demo's four drill plans live in `DEMO_DRILLS` (src/demo/demo.ts).
 
+## The line
+
+The `Lineman` (src/lineman.ts) watches every call to SonarQube and GitHub. A call that cannot reach the other side (a
+refused connection, a DNS failure, a timeout, a 502/503/504) opens an outage in `state.json`, dated from when the call
+began; an answer of any kind, even a 404, closes it. While the line is down, calls fail at once with `LineDownError`
+instead of sitting through retries, except one every 10 seconds, which probes `/api/server/version` first.
+
+| Without the line… | The crew |
+|---|---|
+| planning | Plans from SonarQube's last answer in `.nightshift/sonar-cache/` (`ResilientSonar`, src/offline.ts), after the analyzer drops the issues it no longer finds; with no snapshot, the analyzer finds the issues in the base checkout. Rule descriptions come from the cache, then from the analyzer's own docs |
+| fix | Adds `offline.tirionArgs` to Tirion's arguments, such as a local model's provider profile |
+| inspect | Unchanged: the scope guard, the tests and SonarSource's rules all run on this machine |
+| publish, gate | The commit stays on its local branch and the item is **held** |
+
+`releaseHeld` (src/release.ts) runs before each issue, at the start of each patrol, and once only held fixes are left
+(the crew then waits for the line, probing after 1 s, 2 s, 4 s and so on, up to once a minute, until the night ends). It
+pushes each held commit, opens or finds its PR, and waits for SonarQube's gate as the gate step does. A failed gate
+writes SonarQube's findings into the attempt and queues the issue for a repair. On patrol, the gate is asked once. After
+the night, `night-shift sync` (src/sync.ts) does the same without repairs, patrols once, rebuilds the report and posts
+the summary again where posting had failed.
+
+`npm run demo:cable` cuts the simulator's connections from the demo's process, so the crew, in its own process, finds
+out the way it would on a real night.
+
 ## Trust
 
 `TrustLedger` (src/trust.ts) stores verdicts in Omega's `FileMemoryStore`, so the ledger outlives any one night. A
@@ -101,6 +126,8 @@ an 80% range. The planner benches a rule after `rules.benchAfter` judged attempt
 | `git.ts` | Worktrees, commit-once, push, diffs |
 | `github.ts` | Pull requests, labels, ready for review, auto-merge. It has no merge call |
 | `sonar.ts` | SonarQube Web API: issues, rules, gates for a branch or PR, issue states |
+| `analyzer.ts` | SonarSource's rules on this machine (`eslint-plugin-sonarjs`): findings for a file, a change checked against its base |
+| `lineman.ts`, `offline.ts`, `release.ts`, `sync.ts` | The line: outages and fast failure, SonarQube's snapshot and the analyzer as stand-ins, releasing held fixes, `night-shift sync` |
 | `trust.ts` | The trust ledger on Omega memory |
 | `model.ts` | The Scribe: a model through Omega's provider registry, with the offline writer as a fallback |
 | `report.ts`, `report-html.ts`, `receipt.ts` | The handover, its HTML one-pager, receipts and PR bodies |

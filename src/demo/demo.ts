@@ -6,7 +6,8 @@ import { git } from "../git.ts";
 import { currentNightId, effectStats, loadNight, nightPaths, readDrills, readEffects, statePaths, type EffectEntry } from "../state.ts";
 import { supervise, type DrillPlan } from "../supervisor.ts";
 import { TrustLedger } from "../trust.ts";
-import { formatDuration } from "../util.ts";
+import type { LogEvent } from "../log.ts";
+import { formatDuration, plural, readJsonLines, spot } from "../util.ts";
 import { ruleKey, startSonarSimulator, type Simulator, type SimulatorOptions } from "./sonar-simulator.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -20,6 +21,8 @@ const DROP = /^(SONAR_|NIGHTSHIFT_|TIRION_|GITHUB_TOKEN$|GH_TOKEN$|SLACK_WEBHOOK
 
 export interface DemoOptions {
   readonly pullThePlug: boolean;
+  /** Cut the line to SonarQube once the first fix is recorded, and restore it a little after a fix is held. */
+  readonly cutTheCable?: boolean;
   readonly quiet: boolean;
   readonly seed: number;
   /** Where demo nights go. Default: .nightshift/demo under the current directory, never the repo's own runs/. */
@@ -147,19 +150,119 @@ export const DEMO_DRILLS: readonly DrillPlan[] = [
   { parkAt: "saved:publish" },
 ];
 
+/** What the cable drill did, for the summary. */
+export interface CableRecord {
+  cutAt: number | null;
+  restoredAt: number | null;
+  /** The item whose fix was held while the cable was cut, if one was. */
+  held: string | null;
+}
+
+/**
+ * The cable drill. The crew runs in its own process, so cutting the simulator's line from here looks to it exactly like
+ * the network going away: connections are dropped, and nothing in the crew is told. Once the first fix is recorded the
+ * line is cut; the next fix is made, checked and committed on this machine and held at the gate. Two seconds after the
+ * crew holds it (or once a second fix is recorded, whichever comes first), the line comes back.
+ */
+export function cableDrill(config: NightShiftConfig, simulator: Pick<Simulator, "cut" | "restore">, say: (text: string) => void): { stop(): void; record: CableRecord } {
+  const record: CableRecord = { cutAt: null, restoredAt: null, held: null };
+  let restoreAt: number | null = null;
+  const tick = () => {
+    const effects = effectsNow(config);
+    if (record.cutAt === null) {
+      if (finished(effects, "record") < 1) return;
+      simulator.cut();
+      record.cutAt = Date.now();
+      say("\n[cable] CUT: SonarQube can no longer be reached (every connection is dropped). The crew is not told.\n");
+      return;
+    }
+    if (record.restoredAt !== null) return;
+    if (restoreAt === null) {
+      const id = currentNightId(config);
+      const held = id ? loadNight(nightPaths(config, id).state)?.items.find((i) => i.status === "held") : undefined;
+      if (held) {
+        record.held = held.key;
+        restoreAt = Date.now() + 2_000;
+      } else if (finished(effects, "record") >= 2) restoreAt = Date.now();
+    }
+    if (restoreAt !== null && Date.now() >= restoreAt) {
+      simulator.restore();
+      record.restoredAt = Date.now();
+      say(`\n[cable] RESTORED after ${formatDuration(record.restoredAt - record.cutAt)}. The crew finds out on its own.\n`);
+    }
+  };
+  const timer = setInterval(() => {
+    try {
+      tick();
+    } catch {
+      // A file caught mid-write: look again on the next tick.
+    }
+  }, 250);
+  return { stop: () => clearInterval(timer), record };
+}
+
+type Say = (text: string) => void;
+type Night = NonNullable<ReturnType<typeof loadNight>>;
+
+function introduce(options: DemoOptions, repo: string, say: Say): void {
+  say(`Night Shift demo (SIMULATED): a SonarQube simulator and a scripted Tirion stand-in, no keys, nothing leaves this machine.`);
+  say(`Working copy: ${repo}`);
+  if (options.pullThePlug) {
+    say(
+      "Pull-the-plug is on: the crew is killed four times (SIGKILL to its whole process group) and restarted each time:\n" +
+        "mid-fix, right after Omega's journal recorded a commit, mid-gate, and right after a publish saved its result.\n",
+    );
+  } else say("");
+  if (options.cutTheCable) {
+    say(
+      "Cut-the-cable is on: once the first fix is recorded, SonarQube's line is cut. The crew keeps working on this machine\n" +
+        "(SonarSource's rules here, the rule cache) and holds the fix it cannot send; the line comes back and the fix goes out.\n",
+    );
+  }
+}
+
+function sayItems(night: Night, say: Say): void {
+  for (const item of night.items) {
+    const what = `${item.issue.rule.split(":").pop()} in ${spot(item.issue)}`;
+    say(`  ${item.status.padEnd(13)} ${what.padEnd(28)} ${plural(item.attempts.length, "attempt")}: ${item.note}`);
+  }
+  if (night.plan) say(`  Left for people: ${night.plan.skipped.map((s) => `${s.rule.split(":").pop()} in ${s.path} (${s.code})`).join(", ") || "nothing"}.`);
+}
+
+function sayLedger(stats: ReturnType<typeof effectStats>, say: Say): void {
+  const short = (runId: string) => runId.split("/").slice(1).join(" ");
+  const listed = (rows: readonly { runId: string; step: string }[]) => (rows.length ? ` (${rows.map((r) => `${r.step} of ${short(r.runId)}`).join("; ")})` : "");
+  const byJournal = stats.replays.filter((r) => r.by === "journal");
+  const bySaved = stats.replays.filter((r) => r.by === "step-result");
+  say(`    finished steps repeated: ${stats.finishedRepeated.length}`);
+  say(`    cut off mid-way and run again: ${stats.inFlightReruns.length}${listed(stats.inFlightReruns)}`);
+  say(`    handed back by Omega's journal instead of running again: ${byJournal.length}${listed(byJournal)}`);
+  say(`    handed back from a step's saved result instead of running again: ${bySaved.length}${listed(bySaved)}`);
+}
+
+/** The cable drill as the drill saw it, then as the crew recorded it. */
+function sayCable(record: CableRecord, night: Night, eventsFile: string, started: number, say: Say): void {
+  const events = readJsonLines<LogEvent>(eventsFile);
+  const held = new Set(events.filter((e) => e.kind === "verdict-held").map((e) => String(e.data?.runId ?? e.at)));
+  const released = events.filter((e) => e.kind === "released" && e.data?.status !== undefined).length;
+  const outages = night.outages ?? [];
+  const { cutAt, restoredAt } = record;
+  if (cutAt === null) say("  Cable: never cut (the crew finished no fix before the night ended).");
+  else {
+    const back = restoredAt === null ? "never restored" : `restored ${formatDuration(restoredAt - cutAt)} later`;
+    say(`  Cable: cut ${formatDuration(cutAt - started)} in, ${back}.`);
+  }
+  const reasons = outages.map((o) => (o.reason.length > 100 ? `${o.reason.slice(0, 99)}…` : o.reason)).join("; ") || "none";
+  say(`  The crew's view: ${plural(outages.length, "outage")} on record (${reasons}); fixes held: ${held.size}; released: ${released}.`);
+}
+
 export async function runDemo(options: DemoOptions): Promise<number> {
   const started = Date.now();
   const demo = await prepareDemo(options);
   const { config, simulator } = demo;
-  const say = (text: string) => console.log(text);
-  say(`Night Shift demo (SIMULATED): a SonarQube simulator and a scripted Tirion stand-in, no keys, nothing leaves this machine.`);
-  say(`Working copy: ${demo.repo}`);
-  say(
-    options.pullThePlug
-      ? "Pull-the-plug is on: the crew is killed four times (SIGKILL to its whole process group) and restarted each time:\n" +
-          "mid-fix, right after Omega's journal recorded a commit, mid-gate, and right after a publish saved its result.\n"
-      : "",
-  );
+  const say: Say = (text) => console.log(text);
+  introduce(options, demo.repo, say);
+  const cable = options.cutTheCable ? cableDrill(config, simulator, say) : null;
   let code: number;
   try {
     code = await supervise({
@@ -172,6 +275,7 @@ export async function runDemo(options: DemoOptions): Promise<number> {
       drills: options.pullThePlug ? DEMO_DRILLS : undefined,
     });
   } finally {
+    cable?.stop();
     await simulator.close();
   }
   const id = currentNightId(config);
@@ -185,20 +289,10 @@ export async function runDemo(options: DemoOptions): Promise<number> {
   const drills = readDrills(paths.drills);
   say("");
   say(`Demo night ${night.id} finished in ${formatDuration(Date.now() - started)} with phase "${night.phase}" (exit ${code}).`);
-  for (const item of night.items) {
-    const what = `${item.issue.rule.split(":").pop()} in ${item.issue.path}${item.issue.line ? `:${item.issue.line}` : ""}`;
-    say(`  ${item.status.padEnd(13)} ${what.padEnd(28)} ${item.attempts.length} attempt${item.attempts.length === 1 ? "" : "s"}: ${item.note}`);
-  }
-  if (night.plan) say(`  Left for people: ${night.plan.skipped.map((s) => `${s.rule.split(":").pop()} in ${s.path} (${s.code})`).join(", ") || "nothing"}.`);
-  const short = (runId: string) => runId.split("/").slice(1).join(" ");
-  const listed = (rows: readonly { runId: string; step: string }[]) => (rows.length ? ` (${rows.map((r) => `${r.step} of ${short(r.runId)}`).join("; ")})` : "");
-  const byJournal = stats.replays.filter((r) => r.by === "journal");
-  const bySaved = stats.replays.filter((r) => r.by === "step-result");
+  sayItems(night, say);
   say(`  Crew processes: ${night.processes.length}; plugs pulled: ${drills.length}. From the effects ledger (${paths.effects}):`);
-  say(`    finished steps repeated: ${stats.finishedRepeated.length}`);
-  say(`    cut off mid-way and run again: ${stats.inFlightReruns.length}${listed(stats.inFlightReruns)}`);
-  say(`    handed back by Omega's journal instead of running again: ${byJournal.length}${listed(byJournal)}`);
-  say(`    handed back from a step's saved result instead of running again: ${bySaved.length}${listed(bySaved)}`);
+  sayLedger(stats, say);
+  if (cable) sayCable(cable.record, night, paths.events, started, say);
   say(`  Morning report: ${paths.reportMd}`);
   say(`                  ${paths.reportHtml}`);
   say(`  Night log:      ${paths.humanLog}`);

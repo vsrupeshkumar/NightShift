@@ -95,37 +95,13 @@ export class ResilientSonar implements SonarApi {
   private async fromSnapshot(snapshot: Snapshot, why: string): Promise<SonarIssue[]> {
     const analyzer = this.options.analyzer;
     const base = this.options.base();
-    let issues = [...snapshot.issues];
-    let gone = 0;
-    if (analyzer && base) {
-      const byPath = new Map<string, SonarIssue[]>();
-      for (const issue of issues) byPath.set(issue.path, [...(byPath.get(issue.path) ?? []), issue]);
-      const kept: SonarIssue[] = [];
-      for (const [path, group] of byPath) {
-        const checkable = group.filter((i) => /^(javascript|typescript):S\d+$/.test(i.rule) && analyzer.runs(i.rule));
-        if (checkable.length === 0 || !analyzable(path) || !existsSync(join(base.root, path))) {
-          kept.push(...group);
-          continue;
-        }
-        const [analysis] = await analyzer.analyzeFiles(base.root, [path]);
-        for (const issue of group) {
-          if (!checkable.includes(issue) || !analysis || analysis.skipped) {
-            kept.push(issue);
-            continue;
-          }
-          const found = findTarget(analysis.findings, issue);
-          if (found) kept.push({ ...issue, line: found.line });
-          else gone++;
-        }
-      }
-      issues = kept;
-    }
+    const checked = analyzer && base ? await recheck(snapshot.issues, analyzer, base.root) : null;
     this.source = "snapshot";
     this.sourceNote =
       `SonarQube could not be reached (${why}), so the crew planned from SonarQube's issues as saved on this machine at ${snapshot.savedAt}` +
-      (analyzer && base ? `, checked against the code here by SonarSource's analyzer (${gone} already gone).` : ".");
+      (checked ? `, checked against the code here by SonarSource's analyzer (${checked.gone} already gone).` : ".");
     this.options.say?.(this.sourceNote);
-    return issues;
+    return checked ? checked.issues : [...snapshot.issues];
   }
 
   /** Issues found by SonarSource's analyzer in the base branch's checkout. */
@@ -196,4 +172,43 @@ export class ResilientSonar implements SonarApi {
     if (key.startsWith("local-")) return localRule ? rspecUrl(localRule) : "https://sonarsource.github.io/rspec/";
     return this.inner.issueUrl(key);
   }
+}
+
+/** Whether the analyzer here looks for an issue's rule, so that not finding the issue means it is gone. */
+function checkable(analyzer: LocalAnalyzer, issue: SonarIssue): boolean {
+  return /^(javascript|typescript):S\d+$/.test(issue.rule) && analyzer.runs(issue.rule);
+}
+
+/** One file's issues from the snapshot, checked against the file as it is now. */
+async function recheckFile(analyzer: LocalAnalyzer, root: string, path: string, group: readonly SonarIssue[]): Promise<{ kept: SonarIssue[]; gone: number }> {
+  const toCheck = new Set(group.filter((i) => checkable(analyzer, i)));
+  if (toCheck.size === 0 || !analyzable(path) || !existsSync(join(root, path))) return { kept: [...group], gone: 0 };
+  const [analysis] = await analyzer.analyzeFiles(root, [path]);
+  if (!analysis || analysis.skipped) return { kept: [...group], gone: 0 };
+  const kept: SonarIssue[] = [];
+  let gone = 0;
+  for (const issue of group) {
+    if (!toCheck.has(issue)) {
+      kept.push(issue);
+      continue;
+    }
+    const found = findTarget(analysis.findings, issue);
+    if (found) kept.push({ ...issue, line: found.line });
+    else gone++;
+  }
+  return { kept, gone };
+}
+
+/** The snapshot's issues checked against the code under `root`, file by file. */
+async function recheck(issues: readonly SonarIssue[], analyzer: LocalAnalyzer, root: string): Promise<{ issues: SonarIssue[]; gone: number }> {
+  const byPath = new Map<string, SonarIssue[]>();
+  for (const issue of issues) byPath.set(issue.path, [...(byPath.get(issue.path) ?? []), issue]);
+  const kept: SonarIssue[] = [];
+  let gone = 0;
+  for (const [path, group] of byPath) {
+    const result = await recheckFile(analyzer, root, path, group);
+    kept.push(...result.kept);
+    gone += result.gone;
+  }
+  return { issues: kept, gone };
 }

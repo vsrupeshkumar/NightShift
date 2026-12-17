@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { sharedAnalyzer } from "./analyzer.ts";
+import { sharedAnalyzer, type LocalAnalyzer } from "./analyzer.ts";
 import { vortexEnv, type NightShiftConfig, type Secrets } from "./config.ts";
 import { gitAuthEnv, prepareWorktree, remoteUrl, resolveBase, branchName, git } from "./git.ts";
 import { GitHubClient } from "./github.ts";
@@ -22,12 +22,14 @@ import {
   saveNight,
   setCurrentNight,
   statePaths,
+  type IssueSource,
   type ItemStatus,
   type NightItem,
+  type NightPaths,
   type NightState,
 } from "./state.ts";
 import { TrustLedger } from "./trust.ts";
-import { errorMessage, formatDuration, localDate, localStamp, resolveEnd, sleep } from "./util.ts";
+import { errorMessage, formatDuration, localDate, localStamp, resolveEnd, sleep, spot, trimTrailingSlashes } from "./util.ts";
 import { label, runAttempt, type Crew, type CrewHooks, type Job } from "./workflow.ts";
 
 export const EXIT_OK = 0;
@@ -120,6 +122,69 @@ export async function runNight(options: NightOptions): Promise<NightResult> {
   }
 }
 
+/** What the crew talks to: SonarQube (through the Lineman and the offline fallbacks), GitHub, the trust ledger and git. */
+export interface Services {
+  readonly lineman: Lineman;
+  readonly analyzer: LocalAnalyzer | null;
+  readonly sonar: ResilientSonar;
+  readonly github: GitHubClient | null;
+  readonly trust: TrustLedger;
+  readonly gitEnv: Record<string, string>;
+}
+
+/** A night's log, with every secret this process holds redacted from it. */
+export function openNightLog(paths: NightPaths, env: NodeJS.ProcessEnv, secrets: Secrets, echo: boolean): NightLog {
+  return new NightLog({ humanFile: paths.humanLog, eventsFile: paths.events, echo, redact: makeRedactor(env, [secrets.sonarToken, secrets.githubToken]) });
+}
+
+/** Connects a night to the outside world. Shared by a night's shift and by `night-shift sync` the morning after. */
+export async function connect(input: {
+  readonly config: NightShiftConfig;
+  readonly secrets: Secrets;
+  readonly sonar?: SonarApi;
+  readonly night: NightState;
+  readonly paths: NightPaths;
+  readonly log: NightLog;
+  readonly save: () => void;
+}): Promise<Services> {
+  const { config, secrets, night, paths, log, save } = input;
+  night.outages ??= [];
+  const lineman = new Lineman({
+    probes: [
+      `${trimTrailingSlashes(config.sonar.url)}/api/server/version`,
+      ...(config.publish.mode === "github" ? [trimTrailingSlashes(config.repo.githubApiUrl)] : []),
+    ],
+    timeoutMs: config.offline.probeSeconds * 1_000,
+    outages: night.outages,
+    say: (message, kind) => log.line("Lineman", message, kind),
+    save,
+  });
+  const analyzer = await sharedAnalyzer();
+  const sonar = new ResilientSonar(
+    input.sonar ?? new SonarClient({ url: config.sonar.url, projectKey: config.sonar.projectKey, organization: config.sonar.organization, token: secrets.sonarToken }),
+    {
+      cacheDir: join(config.stateDir, "sonar-cache"),
+      projectKey: config.sonar.projectKey,
+      sonarUrl: config.sonar.url,
+      issues: config.offline.issues,
+      analyzer,
+      lineman,
+      base: () => (night.base ? { root: paths.baseWorktree, sha: night.base.sha } : null),
+      include: config.rules.include,
+      exclude: [...config.rules.exclude, ...config.guard.testPaths, ...config.guard.protectedPaths],
+      say: (message) => log.line("Dispatcher", message, "issues-offline"),
+    },
+  );
+  const github =
+    config.publish.mode === "github" && config.repo.github && secrets.githubToken
+      ? new GitHubClient({ repo: config.repo.github, token: secrets.githubToken, apiUrl: config.repo.githubApiUrl })
+      : null;
+  const trust = new TrustLedger(statePaths(config).trust);
+  const remote = await remoteUrl(config.repo.path, config.repo.remote);
+  const gitEnv = gitAuthEnv(secrets.githubToken, remote);
+  return { lineman, analyzer, sonar, github, trust, gitEnv };
+}
+
 async function shift(options: NightOptions, tookOverFrom: number | null, round: number): Promise<NightResult | "closed-stale"> {
   const { config, env } = options;
   const now = new Date();
@@ -137,12 +202,7 @@ async function shift(options: NightOptions, tookOverFrom: number | null, round: 
   }
   const night: NightState = state;
   const paths = nightPaths(config, night.id);
-  const log = new NightLog({
-    humanFile: paths.humanLog,
-    eventsFile: paths.events,
-    echo: options.echo ?? false,
-    redact: makeRedactor(env, [options.secrets.sonarToken, options.secrets.githubToken]),
-  });
+  const log = openNightLog(paths, env, options.secrets, options.echo ?? false);
   const save = () => saveNight(paths.state, night);
 
   const previous = night.processes.at(-1);
@@ -170,46 +230,13 @@ async function shift(options: NightOptions, tookOverFrom: number | null, round: 
     );
   }
 
-  night.outages ??= [];
-  const lineman = new Lineman({
-    probes: [
-      `${config.sonar.url.replace(/\/+$/, "")}/api/server/version`,
-      ...(config.publish.mode === "github" ? [config.repo.githubApiUrl.replace(/\/+$/, "")] : []),
-    ],
-    timeoutMs: config.offline.probeSeconds * 1_000,
-    outages: night.outages,
-    say: (message, kind) => log.line("Lineman", message, kind),
-    save,
-  });
-  const analyzer = await sharedAnalyzer();
+  const { lineman, analyzer, sonar, github, trust, gitEnv } = await connect({ config, secrets: options.secrets, sonar: options.sonar, night, paths, log, save });
   if (!analyzer) log.line("Inspector", "SonarSource's analyzer (eslint-plugin-sonarjs) is not installed here; fixes are checked by tests and SonarQube's gate only.", "warning");
-  const sonar = new ResilientSonar(
-    options.sonar ?? new SonarClient({ url: config.sonar.url, projectKey: config.sonar.projectKey, organization: config.sonar.organization, token: options.secrets.sonarToken }),
-    {
-      cacheDir: join(config.stateDir, "sonar-cache"),
-      projectKey: config.sonar.projectKey,
-      sonarUrl: config.sonar.url,
-      issues: config.offline.issues,
-      analyzer,
-      lineman,
-      base: () => (night.base ? { root: paths.baseWorktree, sha: night.base.sha } : null),
-      include: config.rules.include,
-      exclude: [...config.rules.exclude, ...config.guard.testPaths, ...config.guard.protectedPaths],
-      say: (message) => log.line("Dispatcher", message, "issues-offline"),
-    },
-  );
-  const github =
-    config.publish.mode === "github" && config.repo.github && options.secrets.githubToken
-      ? new GitHubClient({ repo: config.repo.github, token: options.secrets.githubToken, apiUrl: config.repo.githubApiUrl })
-      : null;
   if (config.publish.mode === "github" && !github) {
     night.notes.push("Publish mode is github but GITHUB_TOKEN or repo.github is missing; fixes stayed on local branches.");
     log.line("Courier", "No GitHub token or repo.github: fixes will stay on local branches tonight.", "warning");
   }
-  const trust = new TrustLedger(statePaths(config).trust);
   const scribe = scribeModel(config.model, env, (reason) => log.line("Scribe", reason, "scribe-fallback"));
-  const remote = await remoteUrl(config.repo.path, config.repo.remote);
-  const gitEnv = gitAuthEnv(options.secrets.githubToken, remote);
 
   try {
     if (night.phase === "planning") {
@@ -339,7 +366,7 @@ async function planNight(night: NightState, deps: PlanDeps): Promise<void> {
   night.phase = "working";
   log.line(
     "Dispatcher",
-    `${issues.length} open issues${sonar.source === "sonarqube" ? "" : ` (from ${sonar.source === "snapshot" ? "SonarQube's snapshot on this machine" : "SonarSource's analyzer on this machine"})`}; picked ${plan.picked.length} for ${plan.budget.used} of ${plan.budget.total} risk points, left ${plan.skipped.length} for reasons in the report.`,
+    `${issues.length} open issues${FROM[sonar.source]}; picked ${plan.picked.length} for ${plan.budget.used} of ${plan.budget.total} risk points, left ${plan.skipped.length} for reasons in the report.`,
     "planned",
     { picked: plan.picked.map((p) => p.issue.key), skipped: plan.skipped.length },
   );
@@ -350,6 +377,14 @@ async function planNight(night: NightState, deps: PlanDeps): Promise<void> {
   for (const t of benched) log.line("Dispatcher", `  Benched rule ${t.rule}: trust ${t.mean.toFixed(2)} after ${t.judged} judged attempts.`, "benched");
 }
 
+/** Where the Dispatcher's issues came from, as its planning line says it. */
+const FROM: Record<IssueSource, string> = {
+  sonarqube: "",
+  snapshot: " (from SonarQube's snapshot on this machine)",
+  analyzer: " (from SonarSource's analyzer on this machine)",
+  orders: " (from the night's orders)",
+};
+
 function minutesLeft(night: NightState): number {
   return (Date.parse(night.endAt) - Date.now()) / 60_000;
 }
@@ -358,6 +393,38 @@ function minutesLeft(night: NightState): number {
 export const NO_MODEL_NOTE = "Not started: Tirion could not reach a model earlier tonight. Set up a provider in Tirion (night-shift doctor checks it).";
 
 async function work(night: NightState, crew: Crew, save: () => void, release: ReleaseDeps): Promise<void> {
+  // A fix released after an outage can come back queued for a repair, after the loop has passed it: go round again.
+  for (let round = 0; round <= crew.config.budget.maxAttempts; round++) {
+    if (night.items.some((i) => !FINAL.includes(i.status))) await workRound(night, crew, save, release);
+    await awaitHeld(night, crew, release);
+    if (!night.items.some((i) => !FINAL.includes(i.status))) return;
+  }
+}
+
+/**
+ * A fix held for the line can come back from SonarQube needing a repair, and only the work loop repairs. So with nothing
+ * else left to do, the crew waits here for the line while the night lasts, then sends out what it held.
+ */
+async function awaitHeld(night: NightState, crew: Crew, release: ReleaseDeps): Promise<void> {
+  const { lineman, log } = crew;
+  if (!lineman) return;
+  for (;;) {
+    const held = night.items.filter((i) => i.status === "held").length;
+    if (held === 0 || minutesLeft(night) <= 0) return;
+    if (!lineman.up) {
+      log.line(
+        "Watchman",
+        `Nothing is left but ${held} fix${held === 1 ? "" : "es"} held for the line; the crew waits for it until the night ends (${localStamp(new Date(night.endAt))}).`,
+        "line-wait",
+      );
+      if (!(await lineman.waitUntilUp(Date.parse(night.endAt)))) return;
+    }
+    // Released nothing with the line up: it failed for another reason, which the patrol tries again.
+    if ((await releaseHeld(night, release)) === 0 && lineman.up) return;
+  }
+}
+
+async function workRound(night: NightState, crew: Crew, save: () => void, release: ReleaseDeps): Promise<void> {
   const { config, log } = crew;
   let noModel = false;
   for (const item of night.items) {
@@ -375,7 +442,10 @@ async function work(night: NightState, crew: Crew, save: () => void, release: Re
       const last = item.attempts.at(-1);
       const unfinished = last && last.finishedAt === null ? last : null;
       if (!unfinished && minutesLeft(night) <= 0) {
-        item.status = item.attempts.length ? item.status : "not-started";
+        // An item queued again for a repair keeps the verdict of its last attempt when the night runs out.
+        const lastVerdict = last?.outcome?.verdict;
+        if (!item.attempts.length) item.status = "not-started";
+        else if (item.status === "queued" || item.status === "working") item.status = lastVerdict ?? "error";
         item.note = item.attempts.length ? item.note : "The night ended before the crew got to it.";
         break;
       }
@@ -439,7 +509,7 @@ async function work(night: NightState, crew: Crew, save: () => void, release: Re
       const repairable = outcome.verdict === "gate-failed" || outcome.verdict === "rejected";
       const canRepair = repairable && outcome.newIssues.length > 0 && n < config.budget.maxAttempts && minutesLeft(night) > 0;
       if (!canRepair) break;
-      const found = outcome.newIssues.map((i) => `${i.rule.split(":").pop()} at ${i.path}${i.line ? `:${i.line}` : ""}`).join(", ");
+      const found = outcome.newIssues.map((i) => `${i.rule.split(":").pop()} at ${spot(i)}`).join(", ");
       const finder = outcome.verdict === "rejected" ? "SonarSource's analyzer on this machine" : "SonarQube";
       log.line(
         "Dispatcher",

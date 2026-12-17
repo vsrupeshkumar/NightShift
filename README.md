@@ -14,6 +14,7 @@ Built for the WeMakeDevs hackathon *Night Shift: Build AI agents that work while
 npm ci
 npm run demo         # one night, in under 30 seconds
 npm run demo:plug    # the same night with the plug pulled four times, about 40 seconds
+npm run demo:cable   # the same night with the line to SonarQube cut after the first fix, about 30 seconds
 ```
 
 The demo starts a local SonarQube simulator and a scripted Tirion stand-in, then lets the real crew loose on
@@ -73,17 +74,19 @@ showed them.
 | **Watchman** | Night Shift | Holds the shift: takes the lock, resumes after a crash, patrols open PRs until morning, writes the handover |
 | **Dispatcher** | Night Shift, with Omega memory | Reads open issues from SonarQube and picks tonight's within a risk budget. Leaves out rules the trust ledger has lost faith in |
 | **Fixer** | Tirion, as an Omega subagent | Makes the smallest safe change for one issue in its own git worktree. On a real night it can check its work against SonarQube through Vortex |
-| **Inspector** | Night Shift | Guards the scope: files, lines, protected paths, no test edits. Runs the tests against the base's result. Waits for SonarQube's quality gate on that exact commit |
+| **Inspector** | Night Shift, with SonarSource's rules | Guards the scope: files, lines, protected paths, no test edits. Runs the tests against the base's result, and SonarSource's own rules on the change, on this machine. Waits for SonarQube's quality gate on that exact commit |
 | **Scribe** | A model of your choice, or the offline writer | Explains each fix for its reviewer and writes the morning report |
 | **Courier** | Night Shift | Commits, pushes, opens a draft PR with the receipt, and marks it ready only after the gate passes. It never merges |
+| **Lineman** | Night Shift | Watches the line to SonarQube and GitHub. While it is down, the crew keeps working on this machine and holds what has to go out; once it is back, the Courier sends it |
 | **Supervisor** | Night Shift | Restarts the crew if it dies. In drills, it pulls the plug on purpose |
 
 Every fix goes through the same eight steps of one Omega workflow, each saved to disk before the next begins:
 
 **brief** → **fix** → **inspect** → **explain** → **commit** → **publish** → **gate** → **record**
 
-If SonarQube finds a new issue in the fix, the Dispatcher sends Tirion back with SonarQube's findings, up to
-`budget.maxAttempts` attempts. The repair goes to the same pull request.
+If SonarQube finds a new issue in the fix, or SonarSource's rules find one on this machine before anything is pushed,
+the Dispatcher sends Tirion back with the findings, up to `budget.maxAttempts` attempts. The repair goes to the same
+pull request.
 
 ## Why a person can trust the night's work
 
@@ -131,6 +134,41 @@ starts again after it finished counts as **repeated**, and the claim fails.
 - `night-shift start --drill` does the same on a real night at random times. `--seed <n>` replays a night's drills.
 - `test/pull-the-plug.test.ts` runs the four-drill night in CI, and asserts the ledger's verdict.
 
+## Cut the cable
+
+The crew needs the network to send its work out, not to do it. When SonarQube or GitHub cannot be reached:
+
+- **The Inspector still judges every fix with SonarSource's own rules.** `eslint-plugin-sonarjs` runs on this machine
+  against the base and the fix: 173 rules, its recommended set minus the few that need type information. A fix that
+  leaves its issue in place, or brings in a new one, is turned down before it is committed, and Tirion is sent back with
+  the findings. This check runs on every night, with the line up or not.
+- **The Dispatcher still knows the night's work.** SonarQube's last answer is kept in `.nightshift/sonar-cache/`, with
+  each rule's description. Without the line, the crew plans from that snapshot, once the analyzer has dropped the issues
+  it no longer finds in the code. With no snapshot, the analyzer finds the issues itself in a checkout of the base.
+  `offline.issues: "local"` plans from the analyzer every night, with no SonarQube at all.
+- **The Lineman holds what has to go out.** A fix that is checked and committed, but cannot be pushed or cannot get its
+  gate, is **held** on its local branch. While the line is down, calls fail at once instead of sitting through retries,
+  and the Lineman probes the line after 1 s, 2 s, 4 s and so on, then once a minute. When it is back, the Courier pushes
+  each held fix, opens its PR and waits for SonarQube's gate. A failed gate sends Tirion back for a repair, as on any
+  night. When only held fixes are left, the crew waits for the line until the night ends.
+- **`night-shift sync`** is for a night that ended with the line still down. It sends out what was held, waits for the
+  gate, patrols once, rebuilds the morning report, and posts the summary again wherever posting had failed.
+- **The report says what happened to the line.** Its *The line* section lists every outage, and the timeline shows
+  each fix that was held and released.
+
+`npm run demo:cable` cuts the simulator's line once the first fix is recorded: every connection is dropped, and the
+crew is not told. Two seconds after the crew holds a fix, the line comes back. The outcomes match a night with the line
+up, S3358's repair included. The end of a real run:
+
+```text
+  Cable: cut 8s in, restored 11s later.
+  The crew's view: 1 outage on record (SonarQube did not answer /api/project_branches/list: fetch failed); fixes held: 2; released: 2.
+```
+
+The crew learns of the cut only when one of its calls fails, and it dates the outage from the start of that call, not
+from the cut it cannot see. In that run the Lineman logged "The line is back after 9s" against the cable's 11 s.
+`test/release.test.ts` runs a night where the line never comes back, then `night-shift sync` the morning after.
+
 ## Run it on your own code
 
 You need:
@@ -157,7 +195,8 @@ npm start -- --until 06:30                               # or --until +6h
 
 `start` runs a supervisor that keeps the crew alive until morning. `night-shift status` shows the current night.
 In the morning, read `runs/<night>/morning-report.html`, or the Slack or Discord message if you set a webhook.
-`night-shift report` rebuilds a report from the saved state.
+`night-shift report` rebuilds a report from the saved state, and `night-shift sync` sends out fixes held while the line
+was down.
 
 Exit codes: 0 done, 1 failed, 2 usage or config error, 3 another crew is already on shift.
 
@@ -184,6 +223,10 @@ settings you are most likely to change:
 | `publish.mode` | `local` | `github` opens PRs; `local` keeps fixes on local branches |
 | `publish.autoMerge` | `false` | After the gate passes, ask GitHub to merge once every required check passes |
 | `model` | `offline` | The Scribe's model: `offline`, or `<vendor>:<model-id>` with the matching API key |
+| `offline.analyzer` | `true` | Run SonarSource's rules on this machine against every fix |
+| `offline.issues` | `sonarqube` | `local` plans every night from SonarSource's analyzer alone, with no SonarQube |
+| `offline.tirionArgs` | none | Added to Tirion's arguments while the line is down, such as a local model's provider profile |
+| `offline.probeSeconds` | `5` | How long the Lineman waits for an answer when it probes the line |
 
 `SONAR_HOST_URL`, `SONAR_ORGANIZATION`, `SONAR_PROJECT_KEY`, `NIGHTSHIFT_GITHUB_REPO`, `NIGHTSHIFT_REPO_PATH` and
 `NIGHTSHIFT_MODEL` override the file. Secrets come only from the environment: see [`.env.example`](.env.example).
@@ -198,6 +241,7 @@ settings you are most likely to change:
 | `runs/<night>/receipts/` | One receipt per attempt |
 | `runs/<night>/morning-report.md`, `.html` | The handover |
 | `.nightshift/` | Working state: night state, Omega journal and checkpoints, saved step results, worktrees, and the trust ledger in Omega memory |
+| `.nightshift/sonar-cache/` | SonarQube's last answer and its rule descriptions, for nights without the line |
 
 ## This repository's own quality gate
 
@@ -208,8 +252,8 @@ gate fails the check.
 
 Until that analysis runs, the code has been checked with SonarSource's own JavaScript and TypeScript rules
 (`eslint-plugin-sonarjs`, its recommended set, with type information). In `src/` they find no bugs, no vulnerabilities and
-no security hotspots. What they still report is 67 code smells: 47 nested template literals (S4624, minor) and 20
-functions over SonarQube's cognitive complexity limit (S3776). Duplication in `src/` is 0.34%. SonarQube Cloud runs more
+no security hotspots. What they still report is 62 code smells: 42 nested template literals (S4624, minor) and 20
+functions over SonarQube's cognitive complexity limit (S3776). Duplication in `src/` is 0.26%. SonarQube Cloud runs more
 than the ESLint plugin does, its security engine among them, so its gate still has the last word.
 
 To set it up:

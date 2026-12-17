@@ -30,6 +30,11 @@ export interface Simulator {
   readonly url: string;
   /** Requests answered so far, by path. */
   readonly requests: Map<string, number>;
+  /** Cuts the cable: every connection is dropped until `restore`, which is how an unreachable host looks to the crew. */
+  cut(): void;
+  restore(): void;
+  /** Whether the cable is cut right now. */
+  isCut(): boolean;
   close(): Promise<void>;
 }
 
@@ -323,11 +328,23 @@ export async function startSonarSimulator(options: SimulatorOptions): Promise<Si
   const server = createServer((req, res) => {
     handle(req, res).catch((error: unknown) => send(res, 500, { errors: [{ msg: (error as Error).message }] }));
   });
+  let cut = false;
+  server.on("connection", (socket) => {
+    if (cut) socket.destroy();
+  });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   return {
     url: `http://127.0.0.1:${port}`,
     requests,
+    cut: () => {
+      cut = true;
+      server.closeAllConnections();
+    },
+    restore: () => {
+      cut = false;
+    },
+    isCut: () => cut,
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections();

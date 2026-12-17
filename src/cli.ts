@@ -8,6 +8,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ConfigError, loadConfig, type NightShiftConfig, type Secrets } from "./config.ts";
+import { clockTime, formatDuration, readJsonLines, spot } from "./util.ts";
 
 const CLI = fileURLToPath(import.meta.url);
 
@@ -35,6 +36,8 @@ Commands
   status     Show the current night: phase, items, crew processes, drills and the last log lines.
   plan       Dry run: show which issues the crew would take tonight, and why it would leave the rest.
   report     Rebuild a night's morning report from its saved state (never delivers it).
+  sync       After a night the line went down: send out the fixes the crew held, ask SonarQube's gate, patrol once,
+             rebuild the report, and post the summary again where posting failed.
   demo       Run a whole night in about a minute with no keys: a SonarQube simulator and a scripted Tirion
              stand-in work on the example project in examples/patient.
   doctor     Check tools, tokens and access before a real night.
@@ -45,8 +48,10 @@ Options
   --drill           Pull the plug on the crew at random times and bring it back (start)
   --seed <n>        Seed for the drill times, to replay a night's drills (start, demo)
   --no-supervisor   Run the crew in this process, with no restarts (start)
-  --night <id>      Which night (status, report)
+  --night <id>      Which night (status, report, sync)
   --pull-the-plug   Pull the plug on the crew four times mid-night, at chosen moments, and let it recover (demo)
+  --cut-the-cable   Cut the line to SonarQube after the first fix: the crew keeps working on this machine, holds
+                    what it cannot send, and releases it when the line is back (demo)
   --park-at <point> Drill aid for a crew process: stop once at <point>:<step> (work, saved or journaled; brief to
                     record), such as journaled:commit, so the supervisor pulls the plug at that exact instant
   --quiet           Do not echo the night's log to the terminal
@@ -64,6 +69,7 @@ type Values = {
   quiet?: boolean;
   "no-supervisor"?: boolean;
   "pull-the-plug"?: boolean;
+  "cut-the-cable"?: boolean;
   "park-at"?: string;
   help?: boolean;
 };
@@ -82,6 +88,7 @@ function parse(argv: readonly string[]): { command: string | undefined; values: 
       quiet: { type: "boolean", short: "q" },
       "no-supervisor": { type: "boolean" },
       "pull-the-plug": { type: "boolean" },
+      "cut-the-cable": { type: "boolean" },
       "park-at": { type: "string" },
       help: { type: "boolean", short: "h" },
     },
@@ -176,7 +183,7 @@ async function start(values: Values): Promise<number> {
 
 async function status(values: Values): Promise<number> {
   const { config } = load(values);
-  const [state, { formatDuration, clockTime, readJsonLines }] = await Promise.all([import("./state.ts"), import("./util.ts")]);
+  const state = await import("./state.ts");
   const id = values.night ?? state.currentNightId(config);
   if (!id) {
     console.log("No night on record yet. Start one with `night-shift start`, or watch one with `night-shift demo`.");
@@ -207,7 +214,7 @@ async function status(values: Values): Promise<number> {
       let where = "";
       if (item.pr) where = item.pr.local ? `branch ${item.pr.branch}` : `PR #${item.pr.number}`;
       console.log(
-        `    ${item.status.padEnd(14)} ${`${item.issue.rule.split(":").pop()} in ${item.issue.path}${item.issue.line ? `:${item.issue.line}` : ""}`.padEnd(40)} ${`attempts ${item.attempts.length}`.padEnd(11)} ${where}`,
+        `    ${item.status.padEnd(14)} ${`${item.issue.rule.split(":").pop()} in ${spot(item.issue)}`.padEnd(40)} ${`attempts ${item.attempts.length}`.padEnd(11)} ${where}`,
       );
     }
   }
@@ -239,12 +246,12 @@ async function planCommand(values: Values): Promise<number> {
   console.log(`Dry run against ${base.ref} (${base.sha.slice(0, 7)}): ${issues.length} open issues in ${config.sonar.projectKey}. Nothing is changed.`);
   console.log(`\nTonight the crew would take ${result.picked.length}, for ${result.budget.used} of ${result.budget.total} risk points:`);
   for (const [i, p] of result.picked.entries()) {
-    console.log(`  ${String(i + 1).padStart(2)}. ${p.issue.rule} in ${p.issue.path}${p.issue.line ? `:${p.issue.line}` : ""} [${p.issue.severity}] risk ${p.risk}, trust ${p.trust.toFixed(2)}`);
+    console.log(`  ${String(i + 1).padStart(2)}. ${p.issue.rule} in ${spot(p.issue)} [${p.issue.severity}] risk ${p.risk}, trust ${p.trust.toFixed(2)}`);
     console.log(`      ${p.issue.message}`);
   }
   if (result.skipped.length) {
     console.log(`\nIt would leave ${result.skipped.length}:`);
-    for (const s of result.skipped) console.log(`  - ${s.issue.rule} in ${s.issue.path}${s.issue.line ? `:${s.issue.line}` : ""}: ${s.reason}`);
+    for (const s of result.skipped) console.log(`  - ${s.issue.rule} in ${spot(s.issue)}: ${s.reason}`);
   }
   const benched = [...trust.values()].filter((t) => t.benched);
   if (benched.length) console.log(`\nBenched rules: ${benched.map((t) => `${t.rule} (trust ${t.mean.toFixed(2)} after ${t.judged})`).join(", ")}.`);
@@ -271,6 +278,14 @@ async function reportCommand(values: Values): Promise<number> {
   return 0;
 }
 
+async function syncCommand(values: Values): Promise<number> {
+  const { config, secrets } = load(values);
+  const { syncNight } = await import("./sync.ts");
+  const result = await syncNight({ config, secrets, env: process.env, night: values.night, echo: !values.quiet });
+  console.log(result.message);
+  return result.exitCode;
+}
+
 async function doctorCommand(values: Values): Promise<number> {
   const { config, secrets, source } = load(values);
   const { doctor } = await import("./doctor.ts");
@@ -287,7 +302,12 @@ async function doctorCommand(values: Values): Promise<number> {
 
 async function demoCommand(values: Values): Promise<number> {
   const { runDemo } = await import("./demo/demo.ts");
-  return runDemo({ pullThePlug: Boolean(values["pull-the-plug"]), quiet: Boolean(values.quiet), seed: parseSeed(values.seed, 7) });
+  return runDemo({
+    pullThePlug: Boolean(values["pull-the-plug"]),
+    cutTheCable: Boolean(values["cut-the-cable"]),
+    quiet: Boolean(values.quiet),
+    seed: parseSeed(values.seed, 7),
+  });
 }
 
 export async function main(argv: readonly string[]): Promise<number> {
@@ -312,6 +332,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     status,
     plan: planCommand,
     report: reportCommand,
+    sync: syncCommand,
     doctor: doctorCommand,
     demo: demoCommand,
   };

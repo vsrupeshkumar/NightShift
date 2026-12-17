@@ -38,7 +38,7 @@ import {
 } from "./state.ts";
 import { runTirion, type TirionStatus } from "./tirion.ts";
 import type { TrustLedger } from "./trust.ts";
-import { errorMessage, formatDuration, plural, readJson, sleep, writeJsonAtomic } from "./util.ts";
+import { errorMessage, formatDuration, plural, readJson, sleep, spot, writeJsonAtomic } from "./util.ts";
 
 /** The eight steps every fix goes through, in order. */
 export const WORK_STEPS = ["brief", "fix", "inspect", "explain", "commit", "publish", "gate", "record"] as const;
@@ -147,7 +147,7 @@ const ACTOR: Record<WorkStep, "Dispatcher" | "Fixer" | "Inspector" | "Scribe" | 
 };
 
 
-export const label = (issue: SonarIssue): string => `${issue.rule.split(":").pop()} in ${issue.path}${issue.line ? `:${issue.line}` : ""}`;
+export const label = (issue: SonarIssue): string => `${issue.rule.split(":").pop()} in ${spot(issue)}`;
 
 async function codeAround(crew: Crew, job: Job): Promise<string> {
   const shown = await git(crew.config.repo.path, ["show", `${job.startSha}:${job.issue.path}`], { allowFail: true });
@@ -195,7 +195,7 @@ export function renderBrief(job: Job, rule: { name: string; description: string 
         "SonarSource's analyzer on this machine found these issues in it, so the worktree is back where it started. Fix the issue again without them:",
         "",
       );
-    for (const found of job.repairOf) lines.push(`- \`${found.rule}\` at \`${found.path}${found.line ? `:${found.line}` : ""}\`: ${found.message}`);
+    for (const found of job.repairOf) lines.push(`- \`${found.rule}\` at \`${spot(found)}\`: ${found.message}`);
     lines.push("");
   }
   if (config.tirion.vortex && !config.simulated) {
@@ -495,7 +495,7 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
       if (!verdict.accepted) return { committed: false, sha: null };
       const result = await commitOnce(
         job.worktree,
-        `${prTitle(job.issue)}\n\nSonarQube issue ${job.issue.key} (${job.issue.rule}) at ${job.issue.path}${job.issue.line ? `:${job.issue.line}` : ""}.`,
+        `${prTitle(job.issue)}\n\nSonarQube issue ${job.issue.key} (${job.issue.rule}) at ${spot(job.issue)}.`,
         {
           "Night-Shift-Issue": job.issue.key,
           "Night-Shift-Rule": job.issue.rule,

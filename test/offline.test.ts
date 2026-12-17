@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { sharedAnalyzer } from "../src/analyzer.ts";
 import { GitError } from "../src/git.ts";
 import { GitHubError } from "../src/github.ts";
-import { isNetworkError, Lineman } from "../src/lineman.ts";
+import { isNetworkError, LineDownError, Lineman } from "../src/lineman.ts";
 import { ResilientSonar } from "../src/offline.ts";
 import { SonarClient, SonarError, type SonarApi, type SonarIssue } from "../src/sonar.ts";
 import type { Outage } from "../src/state.ts";
@@ -77,18 +77,43 @@ test("a refusal is an answer, an unreachable host is not", () => {
   assert.equal(isNetworkError(new Error("the tests went from green to red")), false);
 });
 
-test("the Lineman records each outage once and closes it when a call gets through", async () => {
+test("the Lineman records each outage once, fails calls fast while down, and closes it when a call gets through", async () => {
   const outages: Outage[] = [];
   const said: string[] = [];
-  const line = lineman(outages, said);
-  await assert.rejects(line.watch(async () => Promise.reject(new SonarError("fetch failed", null))));
+  let clock = Date.parse("2026-12-17T02:00:00Z");
+  const line = new Lineman({ probes: [], timeoutMs: 500, outages, say: (message) => said.push(message), now: () => new Date(clock) });
   await assert.rejects(line.watch(async () => Promise.reject(new SonarError("fetch failed", null))));
   assert.equal(line.up, false);
+  let called = 0;
+  clock += 1_000;
+  await assert.rejects(
+    line.watch(async () => (called++, "never")),
+    (error: Error) => error instanceof LineDownError,
+    "while the line is known to be down, a call fails without going out",
+  );
+  assert.equal(called, 0);
+  clock += 10_000;
+  await assert.rejects(line.watch(async () => Promise.reject(new SonarError("fetch failed", null))), "after 10 seconds one call goes out to find out");
   assert.equal(outages.length, 1, "one outage, however many calls failed");
+  clock += 10_000;
   await assert.rejects(line.watch(async () => Promise.reject(new SonarError("401", 401))), "an error status means the line is up");
   assert.equal(line.up, true);
-  assert.ok(outages[0]?.to);
-  assert.match(said.join("\n"), /The line is down[\s\S]*The line is back/);
+  assert.equal(outages[0]?.to, new Date(clock).toISOString());
+  assert.equal(line.downMs(), 21_000);
+  assert.match(said.join("\n"), /The line is down[\s\S]*The line is back after 21s/);
+});
+
+test("an outage is dated from when the failed call began, not from when its retries gave up", async () => {
+  const outages: Outage[] = [];
+  let clock = Date.parse("2026-12-17T03:00:00Z");
+  const line = new Lineman({ probes: [], timeoutMs: 500, outages, say: () => undefined, now: () => new Date(clock) });
+  await assert.rejects(
+    line.watch(async () => {
+      clock += 7_000; // a client retrying for 7 s before it gives up
+      throw new SonarError("fetch failed", null);
+    }),
+  );
+  assert.equal(outages[0]?.from, "2026-12-17T03:00:00.000Z");
 });
 
 test("the Lineman's probe counts any HTTP answer as the line being up", async () => {
@@ -101,6 +126,35 @@ test("the Lineman's probe counts any HTTP answer as the line being up", async ()
   const down = new Lineman({ probes: [`${server.url}/api/server/version`], timeoutMs: 1_000, outages: [], say: () => undefined });
   assert.equal(await down.probe(), false);
   assert.equal(down.outages.length, 1);
+});
+
+test("waiting for the line probes with a growing pause, and gives up when the night ends", async () => {
+  let answering = false;
+  const server = await fakeServer((_request, response) => response.writeHead(answering ? 200 : 503).end());
+  const url = `${server.url}/api/server/version`;
+  await server.close();
+  let clock = Date.parse("2026-12-17T05:00:00Z");
+  const pauses: number[] = [];
+  const pause = async (ms: number) => {
+    pauses.push(ms);
+    clock += ms;
+  };
+  const outages: Outage[] = [{ from: new Date(clock).toISOString(), to: null, reason: "test" }];
+  const line = new Lineman({ probes: [url], timeoutMs: 500, outages, say: () => undefined, now: () => new Date(clock) });
+  assert.equal(await line.waitUntilUp(clock + 20_000, pause), false, "nobody answers before the night ends");
+  assert.deepEqual(pauses, [1_000, 2_000, 4_000, 8_000, 5_000], "1 s, 2 s, 4 s, 8 s, then what is left of the night");
+
+  const back = await fakeServer((_request, response) => response.writeHead(answering ? 200 : 503).end());
+  answering = true;
+  const live = new Lineman({ probes: [`${back.url}/api/server/version`], timeoutMs: 2_000, outages, say: () => undefined, now: () => new Date(clock) });
+  pauses.length = 0;
+  assert.equal(await live.waitUntilUp(clock + 60_000, pause), true);
+  assert.deepEqual(pauses, [1_000]);
+  assert.ok(outages.at(-1)?.to, "the outage is closed");
+  assert.equal(await live.waitUntilUp(clock + 60_000, pause), true, "an up line needs no wait");
+  const blind = new Lineman({ probes: [], timeoutMs: 500, outages: [{ from: new Date(clock).toISOString(), to: null, reason: "x" }], say: () => undefined });
+  assert.equal(await blind.waitUntilUp(clock + 60_000, pause), false, "with nothing to probe there is nothing to wait for");
+  await back.close();
 });
 
 test("SonarQube's answers are kept, and stand in when it cannot be reached", async () => {

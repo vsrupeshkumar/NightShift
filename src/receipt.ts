@@ -1,7 +1,7 @@
 import type { TestRun } from "./inspector.ts";
 import type { SonarIssue } from "./sonar.ts";
 import type { AttemptOutcome, FoundIssue, GateSummary, PrRef } from "./state.ts";
-import { formatDuration } from "./util.ts";
+import { formatDuration, spot } from "./util.ts";
 
 export interface ReceiptInput {
   readonly night: string;
@@ -57,7 +57,7 @@ const tick = (passed: boolean | undefined): string => {
   if (passed === undefined) return "–";
   return passed ? "✅" : "❌";
 };
-const loc = (i: { path: string; line: number | null }) => `\`${i.path}${i.line ? `:${i.line}` : ""}\``;
+const loc = (i: { path: string; line: number | null }) => `\`${spot(i)}\``;
 
 export function testLine(run: TestRun | null): string {
   if (!run) return "– not run (the change was rejected before the tests)";
@@ -155,7 +155,7 @@ export function renderPrBody(r: ReceiptInput, receiptPath: string): string {
     "",
     "| Check | Result |",
     "|---|---|",
-    `| SonarQube issue | [${r.issue.key}](${r.issueUrl}) \`${r.issue.rule}\` at \`${r.issue.path}${r.issue.line ? `:${r.issue.line}` : ""}\` |`,
+    `| SonarQube issue | [${r.issue.key}](${r.issueUrl}) \`${r.issue.rule}\` at \`${spot(r.issue)}\` |`,
     `| Fixer | Tirion \`${r.tirion.status}\` in ${formatDuration(r.tirion.seconds * 1000)} |`,
     `| Scope | ${files}: ${r.inspection.linesChanged} line${r.inspection.linesChanged === 1 ? "" : "s"}, within limits |`,
     `| Tests before | ${testLine(r.inspection.testsBefore)} |`,

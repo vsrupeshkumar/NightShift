@@ -21,9 +21,9 @@ means something that cannot be finished from inside the repository, such as a re
 
 | Criterion | Points | Evidence |
 |---|---|---|
-| Tirion and SonarQube | 25 | SonarQube supplies the issues (`src/sonar.ts`; `npm run live:plan` reads them live from SonarQube Cloud with no keys). Its quality gate on the PR's exact head SHA decides every fix. Its new findings drive Tirion's repair brief. Tirion runs headless with `fail-on-ask` and can check its work through Vortex. This repository gates itself on SonarQube Cloud in CI |
+| Tirion and SonarQube | 25 | SonarQube supplies the issues (`src/sonar.ts`; `npm run live:plan` reads them live from SonarQube Cloud with no keys). Its quality gate on the PR's exact head SHA decides every fix. Its new findings drive Tirion's repair brief. SonarSource's own rules (`eslint-plugin-sonarjs`) check every fix on this machine before it can leave, and stand in for SonarQube when the line is down. Tirion runs headless with `fail-on-ask` and can check its work through Vortex. This repository gates itself on SonarQube Cloud in CI |
 | Omega | 25 | `defineWorkflow`, `AgentWorkflowRunner.run`/`resume`, `FileOmegaDurableTaskJournalStore`, `toolStep`/`agentStep` with `idempotent` and `readOnly` annotations, `CommandSubagentRunner` and `LocalSandbox` for Tirion, `ProviderRegistry` and `createProviderFromModel` for the Scribe, and `FileMemoryStore` for the trust ledger across nights |
 | Tools working together | 20 | One eight-step workflow per fix. `test/github-night.test.ts` runs a GitHub-mode night end to end against a fake GitHub API, a bare git remote and the SonarQube simulator |
-| Real team trust | 20 | Never merges; tests and the gate as two judges; scope guard; receipts; a trust ledger that benches rules; secrets kept from Tirion; the token never written to disk (tested); stands down on a red base |
-| Demo | 10 | `npm run demo`, `npm run demo:plug`, `docs/demo-script.md` |
+| Real team trust | 20 | Never merges; tests, SonarSource's rules on this machine and the gate as three judges; scope guard; receipts; a trust ledger that benches rules; secrets kept from Tirion; the token never written to disk (tested); stands down on a red base; a night that survives the network going down (`npm run demo:cable`, `test/release.test.ts`) |
+| Demo | 10 | `npm run demo`, `npm run demo:plug`, `npm run demo:cable`, `docs/demo-script.md` |
 | Bonus: best morning report | — | SBAR handover in Markdown and an HTML one-pager: what went wrong first, what needs you, the trust ledger, and drills with timings |

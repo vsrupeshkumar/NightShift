@@ -14,3 +14,12 @@
 - **The demo fakes only SonarQube and Tirion**, at their process/HTTP boundaries; the rest is the real crew.
 - **`.env` is loaded only when the CLI runs as a program**, never inside `main()`, so tests cannot pick up a developer's
   real secrets; values already in the environment win.
+- **Hold, don't redo:** a fix that passed the Inspector and was committed while the line was down waits on its local
+  branch ("held") and goes out once the line is back. Nothing about the fix depends on the network, so nothing is
+  thrown away.
+- **No unattended repair after the night:** `night-shift sync` sends out what was held and records SonarQube's verdict,
+  but a failed gate is left for a person, as it would be on patrol.
+- **Outages are dated from the call that failed**, the earliest moment the crew can vouch for, not from when the
+  failure was noticed.
+- **The demo's cable cut happens outside the crew's process,** in the simulator, so the crew finds out the way it would
+  on a real night: by a call that fails.

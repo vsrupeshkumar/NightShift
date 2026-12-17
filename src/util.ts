@@ -240,3 +240,8 @@ export function numberUnitPairs(text: string): [number, string][] | null {
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
+
+/** A place in the code as people write it: `path:line`, or the path alone when there is no line. */
+export function spot(where: { readonly path: string; readonly line?: number | null }): string {
+  return where.line ? `${where.path}:${where.line}` : where.path;
+}
