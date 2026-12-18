@@ -27,10 +27,15 @@ vsrupeshkumar/NightShift#2.
   An append-only ledger in `.nightshift/orders.jsonl`; orders are planned first, carried out by Tirion with the person's
   words in the brief, and checked like any fix; the trust ledger ignores them; unfinished orders return to waiting; a
   night with orders goes ahead when SonarQube refuses to list issues. The demo leaves one order and ships it first.
-- Tests: 162 `node:test` tests in 43 suites, about 96% line coverage, including the automated pull-the-plug test, a
+- The control room: `night-shift serve` (and `demo --serve`) on 127.0.0.1, a page that follows the night from the
+  crew's files every 3 s (phase, counts, the line, the crew, drills, every item with its branch or PR and receipt, the
+  night log) and takes and takes back Night Orders through the same code as the CLI. Locked to the printed link's key,
+  with a `Host` check, a page token, same-origin checks for writes and a strict CSP. Tested over HTTP in `npm test` and
+  in Chromium with `npm run test:browser`; `docs/img/control-room.png` is from that test.
+- Tests: 172 `node:test` tests in 44 suites, about 96.5% line coverage, including the automated pull-the-plug test, a
   GitHub-mode night against a fake GitHub API and a bare remote, a night whose line never comes back followed by
-  `night-shift sync`, the cut-the-cable demo, the orders ledger and planner, the order commands, and a night on
-  orders alone.
+  `night-shift sync`, the cut-the-cable demo, the orders ledger and planner, the order commands, a night on orders
+  alone, the control room over HTTP and `demo --serve`. `npm run test:browser` drives the page in Chromium.
 - CI with SonarQube Cloud (`sonar.qualitygate.wait=true`), Dependabot, `sonar-project.properties`.
 - Pre-flight with SonarSource's rules over `src/`: 0 bugs, 0 vulnerabilities, 0 security hotspots; 58 code smells
   (39 S4624, 19 S3776). Duplication 0%.
@@ -39,8 +44,8 @@ vsrupeshkumar/NightShift#2.
 
 ## Next
 
-1. A control room: `night-shift serve` on 127.0.0.1 with the night's state, the orders (and a form to leave one) and
-   the report, no external assets. Then a HawkScan pass, which needs `HAWK_API_KEY`.
+1. A HawkScan (DAST) pass over the control room. It needs `HAWK_API_KEY`, the hawk CLI or its Docker image, and
+   `api.stackhawk.com`, which this container's network does not allow.
 2. `night-shift plan` still asks SonarQube directly; it could fall back to the snapshot and the analyzer as a night does.
 
 ## Needs the owner (cannot be done from this container)

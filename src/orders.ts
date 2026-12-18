@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import type { NightShiftConfig } from "./config.ts";
 import type { SonarIssue } from "./sonar.ts";
-import { readJsonLines, spot } from "./util.ts";
+import type { NightState } from "./state.ts";
+import { matchesAny, readJsonLines, spot } from "./util.ts";
 
 /**
  * Night Orders: work a person hands the crew in plain words, with no SonarQube issue behind it ("add a test that pins
@@ -151,6 +153,30 @@ export function addOrder(stateDir: string, input: { readonly text: string; reado
   return order ? { ok: true, order } : { ok: false, error: "The order was written but could not be read back from the ledger." };
 }
 
+/** Why the crew would leave an order for this file, told when the order is left rather than in the morning report. */
+export function orderRefusal(config: Pick<NightShiftConfig, "repo" | "rules" | "guard">, path: string): string | null {
+  const file = resolve(config.repo.path, path);
+  if (!existsSync(file) || !statSync(file).isFile()) return `${path} is not a file in ${config.repo.path}. An order changes one file that is already there.`;
+  if (!matchesAny(path, config.rules.include) || matchesAny(path, config.rules.exclude)) return `${path} is outside the paths the crew may touch (rules.include and rules.exclude).`;
+  if (matchesAny(path, config.guard.protectedPaths)) return `${path} is a protected path (guard.protectedPaths); the crew never changes it.`;
+  return null;
+}
+
+/**
+ * Leaves an order the way the command line and the control room both do: the path must stay inside the repository and
+ * name a file the crew may change, and only then does the order reach the ledger.
+ */
+export function leaveOrder(
+  config: Pick<NightShiftConfig, "repo" | "rules" | "guard" | "stateDir">,
+  input: { readonly text: string; readonly file: string; readonly line: number | null },
+): OrderResult {
+  const path = cleanOrderPath(input.file);
+  if (!path) return { ok: false, error: `"${input.file}" is not a path inside the repository.` };
+  const refusal = orderRefusal(config, path);
+  if (refusal) return { ok: false, error: refusal };
+  return addOrder(config.stateDir, { text: input.text, path, line: input.line });
+}
+
 /** Takes back an order the crew has not taken on yet. */
 export function cancelOrder(stateDir: string, id: number): OrderResult {
   const before = readOrders(stateDir)[id - 1];
@@ -161,6 +187,17 @@ export function cancelOrder(stateDir: string, id: number): OrderResult {
   const after = readOrders(stateDir)[id - 1];
   if (after?.status === "cancelled") return { ok: true, order: after };
   return { ok: false, error: `Order ${id} was taken on by night ${after?.night ?? "?"} while you were cancelling it; close its pull request instead.` };
+}
+
+/** An order's status in words: what the ledger says, and for one taken on, how its night went. */
+export function orderStatus(order: NightOrder, nightOf: (id: string) => Pick<NightState, "items"> | undefined): string {
+  if (order.status === "cancelled") return "cancelled";
+  if (order.status === "waiting") return order.lastSkip ? `waiting (left on ${order.lastSkip.night}: ${order.lastSkip.reason})` : "waiting for the next night";
+  const item = order.night ? nightOf(order.night)?.items.find((i) => i.key === orderKey(order.id)) : undefined;
+  if (!item) return `taken on by night ${order.night ?? "?"}`;
+  let where = "";
+  if (item.pr) where = item.pr.local ? `, branch ${item.pr.branch}` : `, PR #${item.pr.number}`;
+  return `${item.status} (night ${order.night}${where})`;
 }
 
 /** The orders a night plans with: those still waiting, and those it took on before a restart. */

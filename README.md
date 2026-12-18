@@ -15,6 +15,7 @@ npm ci
 npm run demo         # one night, in about 30 seconds
 npm run demo:plug    # the same night with the plug pulled four times, about 45 seconds
 npm run demo:cable   # the same night with the line to SonarQube cut after the first fix, about 30 seconds
+npm run demo -- --serve   # the same night, with a link to watch it in your browser
 ```
 
 The demo starts a local SonarQube simulator and a scripted Tirion stand-in, then lets the real crew loose on
@@ -120,6 +121,42 @@ orders goes ahead on the orders alone, and the report says why it had no issues.
 
 The demo leaves one order: a safety-net test for `src/report.js`, whose cognitive-complexity issue the crew has benched.
 It ships first, on `night-shift/<night>/order-1`, in a commit with the trailer `Night-Shift-Order: 1`.
+
+## Watch the night: the control room
+
+```bash
+npm run demo -- --serve   # a demo night, followed live in the browser
+night-shift serve         # the control room for your own repository's nights
+```
+
+![The control room during a demo night: the crew at work, five items taken on, and the Night Orders form](docs/img/control-room.png)
+
+`night-shift serve` prints a link to a page on this machine that follows the night as the crew works it: which phase
+the crew is in, what is ready for review, what is held for the line or waiting on SonarQube's gate, what needs a
+person, the line to SonarQube, restarts and pulled plugs, every item with its branch or pull request and its receipt,
+and the night log as it is written. The page reads the files the crew writes, every 3 seconds, so it needs no network
+and works the same during the night and after it. Once the morning report is written, it links that too.
+
+The page also takes Night Orders. It suggests only files the crew may touch, refuses the rest with the same reasons as
+`night-shift order`, and can take back an order the crew has not started. The screenshot above is from the browser test
+below; the green line under the form is that test's order going in.
+
+The orders are the only thing the page can change, and it is locked down:
+
+- It listens on 127.0.0.1 only, and answers only requests addressed to 127.0.0.1 or localhost on its port, so a web
+  page cannot reach it by pointing a domain at this machine.
+- The link carries a random key. Opening it swaps the key for an `HttpOnly`, `SameSite=Strict` cookie and takes it out
+  of the address bar. Without the key, the page shows a lock and the API answers 401.
+- Leaving or taking back an order takes a JSON request from the page itself: same origin, with a token only the page
+  has. Any other request is refused, and so is a body over 4 KB.
+- The page runs no inline script. Its Content Security Policy lets it load scripts and styles and make requests only
+  from itself, and it writes every value as text, so nothing an order or a log line says can run as code. The morning
+  report is served with no script at all.
+
+`test/serve.test.ts` tests the server over HTTP in `npm test`, including a whole night and the attempts to get past
+the lock. `npm run test:browser` drives the page in Chromium through a demo night: it is refused an order for a file
+outside the crew's paths, leaves one, follows the night to the morning report, and fails on any script error or Content
+Security Policy violation. It needs Playwright and Chromium on the machine, so CI does not run it.
 
 ## Why a person can trust the night's work
 
@@ -227,7 +264,8 @@ npm run plan                                             # dry run: what the cre
 npm start -- --until 06:30                               # or --until +6h
 ```
 
-`start` runs a supervisor that keeps the crew alive until morning. `night-shift status` shows the current night.
+`start` runs a supervisor that keeps the crew alive until morning. `night-shift status` shows the current night, and
+`night-shift serve` opens the [control room](#watch-the-night-the-control-room) to follow it in a browser.
 `night-shift order` leaves the crew a [Night Order](#leave-the-crew-a-night-order) for the next night.
 In the morning, read `runs/<night>/morning-report.html`, or the Slack or Discord message if you set a webhook.
 `night-shift report` rebuilds a report from the saved state, and `night-shift sync` sends out fixes held while the line

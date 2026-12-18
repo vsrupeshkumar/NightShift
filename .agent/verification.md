@@ -1,5 +1,21 @@
 # Verification
 
+## 2026-12-18: the control room (this container, Node 22.23.5)
+
+| Check | Command | Result |
+|---|---|---|
+| Types | `npx tsc --noEmit` | Passed |
+| Tests and coverage | `npm run coverage` | Passed: 172 tests in 44 suites, 0 failed; 96.49% lines, 84.12% branches, 91.32% functions on `src/`; `serve.ts` 99.11% lines, `orders.ts` and `state.ts` 100%, `demo.ts` 95.14% |
+| The control room over HTTP | `node --test test/serve.test.ts` | Passed: 9 tests. The key trade, the lock, the `Host` check, the headers and CSPs, the page's assets, the order and cancel routes with every refusal (415, 403 without the token or from another origin, 413, 400, 404, 409), a live night followed from planning to done, the report, a receipt, the log, path-traversal attempts (404), a taken port, the CLI's usage errors, and `night-shift serve` spawned, signed in to and closed with SIGINT (exit 0) |
+| `demo --serve` | `node --test test/demo.test.ts` | Passed: 3 tests; the new one runs the demo with the room, signs in, finds the night done with 4 items shipped and the report served, then closes the room and checks it no longer answers |
+| The page in Chromium | `npm run test:browser` (Playwright's Chromium, already on this machine) | Passed, after the last change to the page script: refused an order for `vendor/legacy.js`, left one for `test/report.test.js`, followed a demo night to done, checked the plan sentence, the rows, the KPI cards and the order's status, opened the morning report; no script error and no CSP violation |
+| Screenshot | `SCREENSHOTS=<dir> npm run test:browser` | `docs/img/control-room.png` is that run's mid-night screenshot, at 2x |
+| Pull the plug with the room open | `node src/cli.ts demo --pull-the-plug --serve --port 0`, polled through the key trade every 250 ms (scratch script) | Passed: the room answered throughout; it showed the crew not running during each drill, then 1 to 4 restarts and 1 to 4 drills; the night ended `done` (4 shipped, 1 rejected), the report was served (200), the demo printed "finished steps repeated: 0", and SIGINT ended it with exit 0 |
+| SonarSource rules | the setup below, over `src/` with `src/control-room/*.js` included (browser globals) | 0 bugs, 0 vulnerabilities, 0 security hotspots; 58 code smells (39 S4624, 19 S3776), as before this round; none in `serve.ts` or the page script |
+| Duplication | `jscpd` 4.3.0, `--min-lines 5 --min-tokens 50`, over `src/` | 0 clones in 38 files |
+| HawkScan (DAST) | — | Not run: `HAWK_API_KEY` is not set, the hawk CLI is not installed (Docker is), and this container's network refuses `api.stackhawk.com` |
+| CI | — | Not run yet for this commit |
+
 ## 2026-12-18: Night Orders (this container, Node 22.23.5)
 
 | Check | Command | Result |

@@ -37,3 +37,22 @@
 - **A night with orders survives SonarQube refusing to list issues.** If the issue list cannot be had at all, the night
   goes ahead on the orders alone and says so; with no orders it still stops, since there would be nothing to do.
 - **Refuse a bad order when it is left,** not in the morning: a missing, protected or excluded file is a usage error.
+- **The control room is its own process, and only reads what the crew writes** (`state.json`, `events.jsonl`,
+  `drills.jsonl`, the orders ledger). It never talks to the crew, so it needs no network, works during and after a night,
+  and keeps running while drills kill the crew.
+- **The page changes only the Night Orders, through the same `leaveOrder` and `cancelOrder` as the CLI,** so a browser
+  can do nothing `night-shift order` cannot, and the refusals read the same.
+- **Locked to this machine and to the link's key:** bound to 127.0.0.1, a `Host` check against DNS rebinding, and a key
+  in the printed link traded for an `HttpOnly`, `SameSite=Strict` cookie (303 to `/`, so the key leaves the address
+  bar). Writes also need JSON, `Sec-Fetch-Site`/`Origin` from the page, and a token from the page, because cookies
+  ignore ports: another local server's page counts as the same site.
+- **No inline code and no `innerHTML`:** the page's CSP allows scripts, styles and requests only from itself, every
+  value is written with `textContent`, and the browser test fails on any CSP violation. The morning report is served
+  with its inline styles and no script.
+- **The page's script is left out of coverage, not of analysis** (`sonar.coverage.exclusions=src/control-room/**`): it
+  runs in a browser, which Node's coverage cannot measure. `test/browser/control-room.e2e.ts` drives it in Chromium;
+  its server, `src/serve.ts`, is measured like the rest.
+- **The browser test is not part of `npm test` or CI:** CI has no browser, and Playwright is not a dependency.
+  `test/serve.test.ts` covers the server over HTTP in CI.
+- **The page shows the morning report's own plan sentence** (`planSentence`), so the two cannot disagree.
+

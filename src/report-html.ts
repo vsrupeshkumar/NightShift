@@ -87,8 +87,12 @@ function panels(data: ReportData): Panel[] {
   ];
 }
 
+/** The night palette the morning report and the control room share. */
+export const PALETTE =
+  ":root{color-scheme:light dark;--bg:#0f1428;--panel:#182041;--ink:#eef1fb;--muted:#a8b2d1;--line:#2b375f;--good:#7fdc8f;--bad:#ff8f8f;--warn:#ffcf5c;--link:#8cc8ff}";
+
 const STYLE = `
-:root{color-scheme:light dark;--bg:#0f1428;--panel:#182041;--ink:#eef1fb;--muted:#a8b2d1;--line:#2b375f;--good:#7fdc8f;--bad:#ff8f8f;--warn:#ffcf5c;--link:#8cc8ff}
+${PALETTE}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 main{max-width:1080px;margin:0 auto;padding:32px 20px 64px}h1{font-size:28px;margin:0 0 4px}h2{margin:36px 0 10px;font-size:20px;border-bottom:1px solid var(--line);padding-bottom:6px}
 h3{font-size:16px;margin:22px 0 8px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}a{color:var(--link)}code{background:#00000040;padding:1px 5px;border-radius:4px;font-size:13px}

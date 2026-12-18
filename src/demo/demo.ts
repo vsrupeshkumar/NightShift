@@ -8,6 +8,7 @@ import { supervise, type DrillPlan } from "../supervisor.ts";
 import { TrustLedger } from "../trust.ts";
 import type { LogEvent } from "../log.ts";
 import { addOrder, issueLabel } from "../orders.ts";
+import { startControlRoom, stopSignal, type ControlRoom } from "../serve.ts";
 import { formatDuration, plural, readJsonLines } from "../util.ts";
 import { ruleKey, startSonarSimulator, type Simulator, type SimulatorOptions } from "./sonar-simulator.ts";
 
@@ -34,6 +35,11 @@ export interface DemoOptions {
   readonly analysisDelayMs?: number;
   /** Leave the crew the demo's Night Order before the night starts. Default: yes. */
   readonly order?: boolean;
+  /**
+   * Open the control room for the demo night (port default 4747), and keep it open after the night until Ctrl+C, or
+   * until `until` settles.
+   */
+  readonly serve?: { readonly port?: number; readonly until?: Promise<unknown> };
 }
 
 /** The demo's Night Order, as someone on the team left it before bed. */
@@ -64,7 +70,7 @@ export function demoEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * issues, a config that points the crew at both, and a trust ledger whose history benches one rule.
  */
 export async function prepareDemo(
-  options: Omit<DemoOptions, "pullThePlug" | "quiet">,
+  options: Omit<DemoOptions, "pullThePlug" | "quiet" | "serve">,
   simulator: Pick<SimulatorOptions, "pullRequests"> = {},
 ): Promise<PreparedDemo> {
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
@@ -277,8 +283,13 @@ export async function runDemo(options: DemoOptions): Promise<number> {
   const say: Say = (text) => console.log(text);
   introduce(options, demo.repo, say);
   const cable = options.cutTheCable ? cableDrill(config, simulator, say) : null;
+  let room: ControlRoom | null = null;
   let code: number;
   try {
+    if (options.serve) {
+      room = await startControlRoom({ config, port: options.serve.port });
+      say(`Control room: ${room.url}\nOpen it in a browser on this machine to watch the night; it stays open after the night until Ctrl+C.\n`);
+    }
     code = await supervise({
       config,
       env: demo.env,
@@ -288,10 +299,27 @@ export async function runDemo(options: DemoOptions): Promise<number> {
       workerArgv: (night) => [CLI, "start", "--worker", "--config", demo.configPath, ...(options.quiet ? ["--quiet"] : []), ...(night ? ["--night", night] : [])],
       drills: options.pullThePlug ? DEMO_DRILLS : undefined,
     });
+  } catch (error) {
+    // Nobody will press Ctrl+C for a night that never ran: close the room, or it would hold the process open.
+    await room?.close();
+    throw error;
   } finally {
     cable?.stop();
     await simulator.close();
   }
+  const result = summarize({ options, demo, cable, code, started, say });
+  if (room) {
+    say(`\nThe control room is still open at ${room.url} (Ctrl+C closes it).`);
+    await (options.serve?.until ?? stopSignal());
+    await room.close();
+  }
+  return result;
+}
+
+/** What the demo night came to, from the crew's own records; returns the demo's exit code. */
+function summarize(run: { options: DemoOptions; demo: PreparedDemo; cable: { record: CableRecord } | null; code: number; started: number; say: Say }): number {
+  const { options, demo, cable, code, started, say } = run;
+  const { config } = demo;
   const id = currentNightId(config);
   const paths = id ? nightPaths(config, id) : null;
   const night = paths ? loadNight(paths.state) : undefined;

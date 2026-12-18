@@ -12,6 +12,7 @@
     "nightshift": "node src/cli.ts",
     "start": "node src/cli.ts start",
     "plan": "node src/cli.ts plan",
+    "serve": "node src/cli.ts serve",
     "prelive:plan": "node -e \"const fs=require('node:fs');if(!fs.existsSync('.live/sonar-scanner-npm/.git'))require('node:child_process').execFileSync('git',['clone','--quiet','https://github.com/SonarSource/sonar-scanner-npm.git','.live/sonar-scanner-npm'],{stdio:'inherit'})\"",
     "live:plan": "node src/cli.ts plan -c examples/live/config.json",
     "demo": "node src/cli.ts demo",
@@ -20,6 +21,7 @@
     "doctor": "node src/cli.ts doctor",
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-reporter=spec \"test/**/*.test.ts\"",
+    "test:browser": "node --test --test-reporter=spec \"test/browser/**/*.e2e.ts\"",
     "precoverage": "node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\"",
     "coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"test/**/*.test.ts\"",
     "check": "npm run typecheck && npm test"

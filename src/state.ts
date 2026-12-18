@@ -202,6 +202,15 @@ export function loadNight(path: string): NightState | undefined {
   return readJson<NightState>(path);
 }
 
+/** Reads nights by id, each at most once: orders taken on by the same night share one read. */
+export function nightReader(config: Pick<NightShiftConfig, "stateDir" | "runsDir">): (id: string) => NightState | undefined {
+  const nights = new Map<string, NightState | undefined>();
+  return (id) => {
+    if (!nights.has(id)) nights.set(id, loadNight(nightPaths(config, id).state));
+    return nights.get(id);
+  };
+}
+
 export function saveNight(path: string, state: NightState): void {
   writeJsonAtomic(path, state);
 }

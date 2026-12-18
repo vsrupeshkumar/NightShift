@@ -14,6 +14,9 @@ night-shift start
         └── Tirion                           an Omega subagent: CommandSubagentRunner in a LocalSandbox
 ```
 
+`night-shift serve`, the control room, is a process of its own, apart from the crew: it reads the files the crew writes
+and appends to the Night Orders ledger, and never talks to the crew directly ([below](#the-control-room)).
+
 The Supervisor gives each crew process the night's id, so a restarted crew resumes the same night and never starts a
 second one. A crew holds `.nightshift/crew.lock`, and a restart takes the lock over once its holder's pid is gone. If the
 crew exits unexpectedly more than five times in 30 minutes, the Supervisor gives up rather than loop all night.
@@ -141,6 +144,48 @@ rule's trust is the mean of Beta(1 + good, 1 + bad) over each issue's latest ver
 an 80% range. The planner benches a rule after `rules.benchAfter` judged attempts with trust below `rules.benchBelow`.
 Night Orders never enter the ledger.
 
+## The control room
+
+`night-shift serve` (src/serve.ts) is an HTTP server from `node:http`, bound to 127.0.0.1, with no dependency. For each
+`/api/state` request it reads the current night's `state.json`, the end of `events.jsonl` (the last 40 events, from at
+most its last 64 KB), `drills.jsonl` and the orders ledger, and turns them into one view: the phase, the line, the
+crew's processes and restarts, counts by outcome, and each item with its status, its branch or pull request (only an
+`https://` link is passed on) and its receipt. The page (src/control-room/) asks for that view every 3 seconds while it
+is visible, and redraws a section only when its part of the view has changed. It builds every element with
+`createElement` and `textContent`.
+
+The control room writes to one file: `.nightshift/orders.jsonl`, through the same `leaveOrder` and `cancelOrder` as
+`night-shift order`. An order left in the browser meets the same checks (a file in the repository, inside
+`rules.include`, not protected) and the same ledger rules (append-only; a cancel only while the order waits), and the
+Dispatcher plans it at the next night as if it came from the command line. The form's file suggestions come from
+`git ls-files`, filtered by the same rules, cached for 30 seconds and capped at 2,000 files.
+
+Every request passes these checks, in order:
+
+| Check | Applies to | Refusal |
+|---|---|---|
+| The `Host` header is `127.0.0.1:<port>` or `localhost:<port>`, so a domain pointed at this machine (DNS rebinding) gets nothing | Every request | 421 |
+| The cookie holds the room's key, compared as SHA-256 digests with `timingSafeEqual`. `GET /?key=<key>` sets it (`HttpOnly; SameSite=Strict`) and answers 303 to `/`, so the key leaves the address bar | Everything but `/` and the page's own script and style | 401: the lock page, or a JSON error from `/api/` |
+| `Content-Type: application/json` | `POST` | 415 |
+| `Sec-Fetch-Site` is `same-origin` or `none`, and `Origin`, when sent, is the room's own | `POST` | 403 |
+| `X-Night-Shift-Token` matches the token in the page's `<meta>` tag, a SHA-256 hash made from the key, so only a page served to the key's holder has it | `POST` | 403 |
+| The body is at most 4 KB | `POST` | 413 |
+
+The token and the `Origin` checks matter because cookies ignore ports: a page that another program serves on
+127.0.0.1, on another port, is the same site, and a `SameSite=Strict` cookie goes with its requests. It cannot read the
+room's answers, which carry no CORS headers, and it cannot get the token.
+
+Every answer carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`,
+`Cache-Control: no-store`, and same-origin opener and resource policies. The page's Content Security Policy is
+`default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:`, with `base-uri`,
+`form-action` and `frame-ancestors` set to `'none'`; it has no inline script or style, and the browser test fails on
+any violation. The morning report keeps its inline styles and is served with no script allowed. A receipt's route
+admits one file name, with no slash and no leading dot, from the night's receipts folder. The night log is served from
+its last 512 KB.
+
+`night-shift demo --serve` starts the same server in the demo's process, on the demo's throwaway config, before the
+crew starts, and keeps it open after the night until Ctrl+C.
+
 ## Modules
 
 | File | Role |
@@ -165,4 +210,5 @@ Night Orders never enter the ledger.
 | `state.ts` | Night state, file layout, the lock, the effects and drills ledgers |
 | `park.ts` | Drill points for `--park-at` |
 | `deliver.ts`, `log.ts`, `doctor.ts`, `util.ts` | Webhooks, the night log, setup checks, helpers |
+| `serve.ts`, `control-room/` | The control room: its server, the view of the night, the order routes, and the page's HTML, script and style |
 | `demo/` | The SonarQube simulator, the scripted Tirion stand-in and the demo runner |

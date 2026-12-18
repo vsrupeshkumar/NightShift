@@ -71,3 +71,24 @@
   night that never did it; errored orders now return to waiting like unstarted ones.
 - SonarSource's rules on `src/`: 58 code smells (39 S4624, 19 S3776) against 62 before this round; this round added
   none. jscpd: the two old clones (`isAlive` in two files, a night-loading block in two commands) are gone.
+
+## The control room (2026-12-18)
+
+- The browser test first made its scratch folder inside `before()`; `tempDir` registers its clean-up with the file, so
+  the folder (and the demo repository in it) was deleted as soon as `before()` ended ("vendor/legacy.js is not a
+  file"). It is now made at the top of the file.
+- Playwright's `waitForFunction` with a string is `eval`, and the page's CSP refused it: evidence that the policy
+  forbids eval. The test now waits on selectors.
+- Screenshots of the page caught four layout faults: the log's times wrapped (now 24-hour with seconds), the eighth KPI
+  card sat alone on a row (the grid now has four columns, two on narrow screens), branch names wrapped in the table (now
+  the branch's last segment in a code tag, the whole name in its tooltip), and the crew card said "not running" after a
+  clean finish (now "off shift").
+- The page said "Read 7 issues and 1 Night Order from SonarQube": an order does not come from SonarQube. It now shows
+  the morning report's sentence, "The Dispatcher read 7 open issues from SonarQube and 1 Night Order, and picked 5".
+- While the crew was down, the crew card told the person to run `night-shift start`; on a supervised night the
+  Supervisor restarts it within seconds. The card now says both. Checked with `demo --pull-the-plug --serve`: the room
+  stayed up through all four drills and counted 4 restarts and 4 drills.
+- `void night.finally(...)` in the HTTP test could leave an unhandled rejection; it is now `.then(ok, err)`.
+- SonarSource's S4624 flagged a nested template literal in the page script's `plural`; it is gone, and the scan of
+  `src/` (the page script included, with browser globals) is back to the 58 code smells it had before this round.
+

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="night-shift-token" content="__TOKEN__">
+<title>Night Shift · control room</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+  <header class="top">
+    <div>
+      <h1>Night Shift <span class="dim">control room</span></h1>
+      <p class="meta" id="subtitle">Reading the night…</p>
+    </div>
+    <p class="live" id="live" role="status"><i></i><span id="live-text">connecting</span></p>
+  </header>
+  <p class="sim" id="simulated" hidden>Simulated night: a SonarQube simulator and a scripted Tirion stand-in, on a throwaway copy of the example project.</p>
+  <ol class="phases" id="phases" aria-label="The night's phases">
+    <li data-phase="planning"><b>Planning</b><span>The Dispatcher picks the work</span></li>
+    <li data-phase="working"><b>Working</b><span>Tirion fixes, the Inspector checks</span></li>
+    <li data-phase="patrol"><b>Patrol</b><span>The Watchman follows the PRs</span></li>
+    <li data-phase="reporting"><b>Reporting</b><span>The Scribe writes the morning</span></li>
+    <li data-phase="done"><b>Done</b><span>The report is ready</span></li>
+  </ol>
+  <section class="kpis" id="kpis" aria-label="The night at a glance"></section>
+  <div class="columns">
+    <section class="panel" aria-labelledby="work-title">
+      <h2 id="work-title">Tonight's work</h2>
+      <p class="meta" id="plan"></p>
+      <div class="table">
+        <table>
+          <thead><tr><th scope="col">What</th><th scope="col">Status</th><th scope="col">Tries</th><th scope="col">Where</th><th scope="col">Receipt</th></tr></thead>
+          <tbody id="items"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="no-items">The crew has not taken anything on yet.</p>
+      <details id="skipped-box" hidden><summary id="skipped-title">Left for people</summary><ul id="skipped"></ul></details>
+    </section>
+    <section class="panel" aria-labelledby="orders-title">
+      <h2 id="orders-title">Night Orders</h2>
+      <p class="meta">A task in plain words for one file. The crew takes it first at the next night, checks it like any fix, and opens a draft PR for you.</p>
+      <form id="order-form">
+        <label for="order-text">What should the crew do?</label>
+        <textarea id="order-text" maxlength="500" rows="3" required placeholder="Add a test that summarize() counts a refund without listing it"></textarea>
+        <div class="row">
+          <div class="grow"><label for="order-file">File it may change</label><input id="order-file" list="files" required spellcheck="false" autocomplete="off" placeholder="test/report.test.js"></div>
+          <div class="narrow"><label for="order-line">Line</label><input id="order-line" type="number" min="1" step="1" inputmode="numeric" placeholder="any"></div>
+        </div>
+        <datalist id="files"></datalist>
+        <div class="row end"><span class="count" id="order-count">0 / 500</span><button type="submit" id="order-submit">Leave the order</button></div>
+        <p class="msg" id="order-msg" role="status" aria-live="polite"></p>
+      </form>
+      <ul class="orders" id="orders"></ul>
+    </section>
+  </div>
+  <section class="panel" aria-labelledby="log-title">
+    <h2 id="log-title">Night log <span class="dim" id="log-note"></span></h2>
+    <ol class="log" id="log"></ol>
+    <p class="links" id="links"></p>
+  </section>
+  <footer>Served by <code>night-shift serve</code> on 127.0.0.1 alone. It needs no network: every line on this page comes from the crew's files on this machine, and it keeps up while the crew is killed and restarted.</footer>
+</main>
+<noscript><p class="sim">The control room needs JavaScript to follow the night. The morning report at <a href="/report">/report</a> needs none.</p></noscript>
+</body>
+</html>
