@@ -13,7 +13,7 @@
 | Pull the plug with the room open | `node src/cli.ts demo --pull-the-plug --serve --port 0`, polled through the key trade every 250 ms (scratch script) | Passed: the room answered throughout; it showed the crew not running during each drill, then 1 to 4 restarts and 1 to 4 drills; the night ended `done` (4 shipped, 1 rejected), the report was served (200), the demo printed "finished steps repeated: 0", and SIGINT ended it with exit 0 |
 | SonarSource rules | the setup below, over `src/` with `src/control-room/*.js` included (browser globals) | 0 bugs, 0 vulnerabilities, 0 security hotspots; 58 code smells (39 S4624, 19 S3776), as before this round; none in `serve.ts` or the page script |
 | Duplication | `jscpd` 4.3.0, `--min-lines 5 --min-tokens 50`, over `src/` | 0 clones in 38 files |
-| HawkScan (DAST) | — | Not run: `HAWK_API_KEY` is not set, the hawk CLI is not installed (Docker is), and this container's network refuses `api.stackhawk.com` |
+| HawkScan (DAST) | — | Not run: no StackHawk API key (the owner declined to provide one). The hawk CLI itself was ready: 6.7.4 from `download.stackhawk.com`, which the Night-Shift environment now allows, its SHA-256 checked against the release manifest, `hawk config` present, the skills up to date |
 | CI | — | Not run yet for this commit |
 
 ## 2026-12-18: Night Orders (this container, Node 22.23.5)

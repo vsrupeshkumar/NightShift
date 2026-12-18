@@ -44,8 +44,9 @@ vsrupeshkumar/NightShift#2.
 
 ## Next
 
-1. A HawkScan (DAST) pass over the control room. It needs `HAWK_API_KEY`, the hawk CLI or its Docker image, and
-   `api.stackhawk.com`, which this container's network does not allow.
+1. A HawkScan (DAST) pass over the control room. It needs a StackHawk API key, which the owner declined for now. The
+   Night-Shift environment allows `download.stackhawk.com`, where the hawk CLI comes from; saving the key for
+   `api.stackhawk.com` would allow that host too.
 2. `night-shift plan` still asks SonarQube directly; it could fall back to the snapshot and the analyzer as a night does.
 
 ## Needs the owner (cannot be done from this container)
