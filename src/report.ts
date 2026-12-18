@@ -5,6 +5,7 @@ import type { NightShiftConfig } from "./config.ts";
 import { deliverSummary, deliveryTargets } from "./deliver.ts";
 import type { LogEvent } from "./log.ts";
 import { factsMessage, SCRIBE_INSTRUCTIONS, writeMorningOffline, type MorningFacts, type ScribeModel } from "./model.ts";
+import { issueLabel, isOrder, orderNumber } from "./orders.ts";
 import { renderHtml } from "./report-html.ts";
 import { prLabel } from "./receipt.ts";
 import {
@@ -13,13 +14,15 @@ import {
   readEffects,
   type DrillEntry,
   type EffectStats,
+  type IssueSource,
   type ItemStatus,
   type NightItem,
   type NightPaths,
   type NightState,
+  type Outage,
 } from "./state.ts";
 import { summarize, type RuleTrust, type TrustEvent, type TrustLedger } from "./trust.ts";
-import { clockTime, formatDuration, plural, readJsonLines } from "./util.ts";
+import { clockTime, formatDuration, plural, readJsonLines, spot } from "./util.ts";
 
 export interface Resilience {
   readonly processes: number;
@@ -44,12 +47,60 @@ export interface ReportData {
   readonly timeline: readonly { time: string; actor: string; message: string }[];
   readonly files: { readonly log: string; readonly events: string; readonly effects: string; readonly drills: string; readonly receipts: string };
   readonly bench: { readonly after: number; readonly below: number };
+  /** The line to SonarQube and GitHub tonight, and where the issues came from. */
+  readonly line: { readonly outages: readonly Outage[]; readonly downMs: number; readonly source: string; readonly sourceNote: string };
 }
 
-const STATUSES: readonly ItemStatus[] = ["queued", "working", "awaiting-gate", "shipped", "rejected", "gate-failed", "error", "not-started", "merged", "confirmed", "closed"];
-const TIMELINE_KINDS = new Set(["started", "restarted", "planned", "red-base", "repair", "drill", "done", "stale", "crashed", "gave-up", "attempt-error"]);
+const STATUSES: readonly ItemStatus[] = ["queued", "working", "awaiting-gate", "held", "shipped", "rejected", "gate-failed", "error", "not-started", "merged", "confirmed", "closed"];
+const TIMELINE_KINDS = new Set([
+  "started",
+  "restarted",
+  "planned",
+  "red-base",
+  "repair",
+  "drill",
+  "done",
+  "stale",
+  "crashed",
+  "gave-up",
+  "attempt-error",
+  "line-down",
+  "line-up",
+  "held",
+  "released",
+  "issues-offline",
+]);
 
-export const itemLabel = (item: NightItem): string => `${item.issue.rule.split(":").pop()} in ${item.issue.path}${item.issue.line ? `:${item.issue.line}` : ""}`;
+/** Where the night's issues came from, in the report's words. */
+export function sourceWords(source: IssueSource | undefined): string {
+  switch (source) {
+    case "snapshot":
+      return "SonarQube's snapshot on this machine";
+    case "analyzer":
+      return "SonarSource's analyzer on this machine";
+    case "orders":
+      return "tonight's orders";
+    default:
+      return "SonarQube";
+  }
+}
+
+export const itemLabel = (item: NightItem): string => issueLabel(item.issue);
+
+/** The items table's rule column: the SonarQube rule, or the order's number. */
+export const ruleText = (item: NightItem): string => (isOrder(item.issue) ? `Night Order ${orderNumber(item.issue)}` : item.issue.rule);
+
+/** The items table's heading. */
+export const itemsHeading = (night: NightState): string => (night.items.some((i) => isOrder(i.issue)) ? "Every issue and order the crew worked" : "Every issue the crew worked");
+
+/** What the Dispatcher read and picked, in the report's words. */
+export function planSentence(night: NightState, source: string): string {
+  const plan = night.plan;
+  if (!plan) return "No plan was made.";
+  const issues = plan.source === "orders" ? "no SonarQube issues (SonarQube could not be asked)" : `${plural(plan.considered, "open issue")} from ${source}`;
+  const read = plan.orders ? `${issues} and ${plural(plan.orders, "Night Order")}` : issues;
+  return `The Dispatcher read ${read}, and picked ${night.items.length} within the risk budget (${plan.budget.used} of ${plan.budget.total} points).`;
+}
 
 export function buildReportData(input: {
   night: NightState;
@@ -90,7 +141,8 @@ export function buildReportData(input: {
   for (const item of byStatus.rejected) {
     const reasons = item.attempts.at(-1)?.outcome?.reasons.join("; ") ?? item.note;
     wentWrong.push(`The Inspector rejected the fix for ${itemLabel(item)}: ${reasons}.`);
-    needsYou.push(`${itemLabel(item)} (\`${item.issue.rule}\`) needs a person. The crew's fix was rejected: ${reasons}.`);
+    const rule = isOrder(item.issue) ? "" : ` (\`${item.issue.rule}\`)`;
+    needsYou.push(`${itemLabel(item)}${rule} needs a person. The crew's ${isOrder(item.issue) ? "change" : "fix"} was rejected: ${reasons}.`);
   }
   for (const item of byStatus["gate-failed"]) {
     wentWrong.push(`SonarQube's gate failed on ${prLabel(item.pr)} for ${itemLabel(item)} after ${plural(item.attempts.length, "attempt")}: ${item.gate?.detail ?? "no detail"}`);
@@ -106,13 +158,34 @@ export function buildReportData(input: {
     }
   }
   for (const item of byStatus.error) {
+    const back = isOrder(item.issue) ? " The order waits for the next night." : "";
     wentWrong.push(`${itemLabel(item)}: ${item.note}`);
-    needsYou.push(`Check why the crew could not finish ${itemLabel(item)}: ${item.note}`);
+    needsYou.push(`Check why the crew could not finish ${itemLabel(item)}: ${item.note}${back}`);
   }
   if (byStatus["not-started"].length) {
-    wentWrong.push(`The night ran out before ${plural(byStatus["not-started"].length, "planned fix", "planned fixes")}: ${byStatus["not-started"].map(itemLabel).join(", ")}.`);
+    const orders = byStatus["not-started"].filter((i) => isOrder(i.issue)).length;
+    let back = "";
+    if (orders === 1) back = " The Night Order among them waits for the next night.";
+    else if (orders > 1) back = ` The ${orders} Night Orders among them wait for the next night.`;
+    wentWrong.push(`The night ran out before ${plural(byStatus["not-started"].length, "planned fix", "planned fixes")}: ${byStatus["not-started"].map(itemLabel).join(", ")}.${back}`);
   }
-  for (const item of byStatus.closed) wentWrong.push(`A person closed ${prLabel(item.pr)} (${itemLabel(item)}) without merging; the crew counts that against \`${item.issue.rule}\`.`);
+  const outages = night.outages ?? [];
+  const downMs = outages.reduce((sum, o) => sum + Math.max(0, Date.parse(o.to ?? night.finishedAt ?? new Date().toISOString()) - Date.parse(o.from)), 0);
+  if (outages.length) {
+    wentWrong.push(
+      `The line to SonarQube or GitHub was down ${plural(outages.length, "time")}, ${formatDuration(downMs)} in all (first: ${outages[0]?.reason ?? "no answer"}). The crew kept working on this machine and held back what had to go out.`,
+    );
+  }
+  for (const item of byStatus.held) {
+    const sha = item.attempts.at(-1)?.outcome?.commitSha;
+    needsYou.push(
+      `${itemLabel(item)} is fixed and committed${sha ? ` (\`${sha.slice(0, 7)}\`)` : ""} on \`${item.branch}\` but the line was down. Run \`night-shift sync\` once it is back: the crew publishes it and asks SonarQube's gate.`,
+    );
+  }
+  for (const item of byStatus.closed) {
+    const counted = isOrder(item.issue) ? "" : `; the crew counts that against \`${item.issue.rule}\``;
+    wentWrong.push(`A person closed ${prLabel(item.pr)} (${itemLabel(item)}) without merging${counted}.`);
+  }
   for (const item of byStatus["awaiting-gate"]) {
     needsYou.push(
       item.pr?.local
@@ -159,6 +232,7 @@ export function buildReportData(input: {
   if (byStatus.rejected.length || byStatus["gate-failed"].length) recommendations.push("Read the receipts of the failed attempts before changing the crew's rules: they show what Tirion tried and why it was stopped.");
   if (trust.some((t) => t.benched)) recommendations.push("Fix the benched rules' issues by hand; the crew will keep sitting them out until its record on them improves.");
   if (byStatus["not-started"].length) recommendations.push("Start the crew earlier, or lower budget.maxFixes, so the planned work fits in the night.");
+  if (byStatus.held.length) recommendations.push(`Run \`night-shift sync\` when the network is back: ${plural(byStatus.held.length, "fix", "fixes")} ${byStatus.held.length === 1 ? "waits" : "wait"} on this machine to go out.`);
   if (!recommendations.length) recommendations.push("Nothing to do: no fixes were ready tonight. Check the plan section for why.");
 
   const skippedCounts = new Map<string, { count: number; example: string }>();
@@ -194,6 +268,7 @@ export function buildReportData(input: {
       receipts: "receipts/",
     },
     bench: { after: config.rules.benchAfter, below: config.rules.benchBelow },
+    line: { outages, downMs, source: sourceWords(night.plan?.source), sourceNote: night.plan?.sourceNote ?? "" },
   };
 }
 
@@ -205,6 +280,8 @@ export function morningFacts(data: ReportData): MorningFacts {
     hours: data.hours,
     shipped: s.shipped.length + s.merged.length + s.confirmed.length,
     awaitingGate: s["awaiting-gate"].length,
+    held: s.held.length,
+    lineDownMinutes: Math.round(data.line.downMs / 60_000),
     rejected: s.rejected.length,
     gateFailed: s["gate-failed"].length,
     crewErrors: s.error.length,
@@ -241,6 +318,7 @@ const STATUS_WORD: Record<ItemStatus, string> = {
   queued: "queued",
   working: "in progress",
   "awaiting-gate": "⏳ waiting for SonarQube",
+  held: "📦 held: the line was down",
   shipped: "✅ ready for review",
   rejected: "🛑 rejected by Inspector",
   "gate-failed": "❌ SonarQube gate failed",
@@ -278,10 +356,7 @@ export function renderMarkdown(data: ReportData): string {
 
   out.push("## B · Background", "");
   if (night.plan) {
-    out.push(
-      `The Dispatcher read ${plural(night.plan.considered, "open issue")} from SonarQube and picked ${night.items.length} within the risk budget (${night.plan.budget.used} of ${night.plan.budget.total} points; at most ${night.settings.maxFixes} fixes, ${night.settings.maxAttempts} attempts each).`,
-      "",
-    );
+    out.push(`${planSentence(night, data.line.source)} At most ${night.settings.maxFixes} fixes a night, ${night.settings.maxAttempts} attempts each.`, "");
     if (data.skippedByCode.length) {
       out.push("| Left out because | Issues | For example |", "|---|---|---|");
       for (const s of data.skippedByCode) out.push(`| ${s.code} | ${s.count} | ${cell(s.example)} |`);
@@ -291,17 +366,32 @@ export function renderMarkdown(data: ReportData): string {
     out.push(`No plan: the tests fail on \`${night.base.ref}\` (${night.base.tests.summary}).`, "");
   }
   out.push(
-    "Every fix went through the same eight Omega workflow steps, each checkpointed to disk: **brief** (Dispatcher) → **fix** (Fixer: Tirion, run as an Omega subagent with only allow-listed environment variables) → **inspect** (Inspector: scope guard, then the tests against the base run) → **explain** (Scribe) → **commit** and **publish** (Courier: a draft PR, never a merge) → **gate** (Inspector: SonarQube's quality gate on that exact commit) → **record** (Dispatcher: receipt and trust).",
+    "Every fix went through the same eight Omega workflow steps, each checkpointed to disk: **brief** (Dispatcher) → **fix** (Fixer: Tirion, run as an Omega subagent with only allow-listed environment variables) → **inspect** (Inspector: scope guard, SonarSource's rules run on this machine, then the tests against the base run) → **explain** (Scribe) → **commit** and **publish** (Courier: a draft PR, never a merge) → **gate** (Inspector: SonarQube's quality gate on that exact commit) → **record** (Dispatcher: receipt and trust).",
     "",
   );
 
-  out.push("## A · Assessment", "", "### Every issue the crew worked", "");
+  if (data.line.sourceNote || data.line.outages.length) {
+    out.push("### The line", "");
+    if (data.line.sourceNote) out.push(data.line.sourceNote, "");
+    if (data.line.outages.length) {
+      out.push("| Down from | Back at | For | Why |", "|---|---|---|---|");
+      for (const o of data.line.outages) {
+        const to = o.to ? clockTime(new Date(o.to)) : "still down at the handover";
+        const length = formatDuration(Math.max(0, Date.parse(o.to ?? night.finishedAt ?? new Date().toISOString()) - Date.parse(o.from)));
+        out.push(`| ${clockTime(new Date(o.from))} | ${to} | ${length} | ${cell(o.reason)} |`);
+      }
+      out.push("");
+    }
+  }
+
+  out.push("## A · Assessment", "", `### ${itemsHeading(night)}`, "");
   if (night.items.length) {
     out.push("| # | Issue | Rule | Verdict | Attempts | Tests after | SonarQube gate | PR | Receipt |", "|---|---|---|---|---|---|---|---|---|");
     night.items.forEach((item, i) => {
       const last = item.attempts.at(-1)?.outcome;
+      const rule = isOrder(item.issue) ? ruleText(item) : `\`${item.issue.rule}\``;
       out.push(
-        `| ${i + 1} | ${cell(`${item.issue.path}${item.issue.line ? `:${item.issue.line}` : ""}: ${item.issue.message}`)} | \`${item.issue.rule}\` | ${statusWord(item.status)} | ${item.attempts.length} | ${cell(last?.tests.after ?? "–")} | ${item.gate?.state ?? "–"} | ${cell(prLabel(item.pr))} | ${last ? `[receipt](receipts/${last.receipt.split("/").pop()})` : "–"} |`,
+        `| ${i + 1} | ${cell(`${spot(item.issue)}: ${item.issue.message}`)} | ${rule} | ${statusWord(item.status)} | ${item.attempts.length} | ${cell(last?.tests.after ?? "–")} | ${item.gate?.state ?? "–"} | ${cell(prLabel(item.pr))} | ${last ? `[receipt](receipts/${last.receipt.split("/").pop()})` : "–"} |`,
       );
     });
     out.push("");
@@ -357,7 +447,7 @@ export function renderMarkdown(data: ReportData): string {
 export function renderSummary(data: ReportData, reportPath: string): string {
   const s = data.byStatus;
   const lines = [
-    `Night Shift handover, night of ${data.night.id}${data.night.simulated ? " (simulated)" : ""}: ${plural(s.shipped.length, "fix", "fixes")} ready for review, ${s.rejected.length} rejected, ${s["gate-failed"].length} failed SonarQube's gate.`,
+    `Night Shift handover, night of ${data.night.id}${data.night.simulated ? " (simulated)" : ""}: ${plural(s.shipped.length, "fix", "fixes")} ready for review, ${s.rejected.length} rejected, ${s["gate-failed"].length} failed SonarQube's gate${s.held.length ? `, ${s.held.length} held while the line was down` : ""}.`,
   ];
   if (data.wentWrong.length) lines.push(`What went wrong: ${data.wentWrong.slice(0, 3).join(" | ")}`);
   if (data.needsYou.length) lines.push(`Needs you: ${data.needsYou.length} item${data.needsYou.length === 1 ? "" : "s"}.`);
@@ -372,7 +462,8 @@ export async function writeReport(input: {
   trust: TrustLedger;
   scribe: ScribeModel;
   env: NodeJS.ProcessEnv;
-  deliver: boolean;
+  /** Post the summary to the configured webhooks; an object picks the channels (a retry skips those already sent). */
+  deliver: boolean | { readonly slack: boolean; readonly discord: boolean };
 }): Promise<{ markdownPath: string; htmlPath: string; delivered: { slack: string; discord: string } | null }> {
   const { night, config, paths } = input;
   const trustEvents = await input.trust.events();
@@ -384,7 +475,9 @@ export async function writeReport(input: {
   writeFileSync(paths.reportHtml, renderHtml(data));
   let delivered: { slack: string; discord: string } | null = null;
   if (input.deliver) {
-    const targets = deliveryTargets(input.env, config.report.slackWebhookEnv, config.report.discordWebhookEnv);
+    const all = deliveryTargets(input.env, config.report.slackWebhookEnv, config.report.discordWebhookEnv);
+    const only = input.deliver === true ? { slack: true, discord: true } : input.deliver;
+    const targets = { slack: only.slack ? all.slack : null, discord: only.discord ? all.discord : null };
     if (targets.slack || targets.discord) delivered = await deliverSummary(targets, renderSummary(data, relative(config.repo.path, paths.reportMd)));
     else delivered = { slack: "skipped", discord: "skipped" };
   }

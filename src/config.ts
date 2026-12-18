@@ -90,6 +90,19 @@ export interface NightShiftConfig {
     readonly restartDelaySeconds: number;
     readonly seed: number | null;
   };
+  readonly offline: {
+    /** Run SonarSource's rules on this machine against every fix before it can leave the machine. */
+    readonly analyzer: boolean;
+    /**
+     * Where the night's issues come from. "sonarqube": SonarQube, or when it cannot be reached, its last snapshot here
+     * (checked against the code by the analyzer), or the analyzer alone. "local": the analyzer alone, no SonarQube.
+     */
+    readonly issues: "sonarqube" | "local";
+    /** Added to Tirion's arguments while the line is down, such as a local model: ["--build-provider-profile", "ollama"]. */
+    readonly tirionArgs: readonly string[];
+    /** How long the Lineman waits for SonarQube or GitHub to answer when it checks whether the line is back. */
+    readonly probeSeconds: number;
+  };
   readonly stateDir: string;
   readonly runsDir: string;
   /** Marks a keyless demo: the SonarQube and Tirion behind this config are stand-ins. */
@@ -169,6 +182,7 @@ export function defaultConfig(): NightShiftConfig {
     model: "offline",
     report: { slackWebhookEnv: "SLACK_WEBHOOK_URL", discordWebhookEnv: "DISCORD_WEBHOOK_URL" },
     drill: { maxDrills: 3, minMinutes: 25, maxMinutes: 75, restartDelaySeconds: 20, seed: null },
+    offline: { analyzer: true, issues: "sonarqube", tirionArgs: [], probeSeconds: 5 },
     stateDir: ".nightshift",
     runsDir: "runs",
     simulated: false,
@@ -271,7 +285,11 @@ function validate(config: NightShiftConfig): void {
   const positive = (label: string, value: number) => {
     if (!Number.isFinite(value) || value <= 0) problems.push(`${label} must be a positive number (got ${value}).`);
   };
-  if (!config.sonar.projectKey) problems.push("sonar.projectKey is required (or set SONAR_PROJECT_KEY).");
+  if (!config.sonar.projectKey && config.offline.issues !== "local") problems.push("sonar.projectKey is required (or set SONAR_PROJECT_KEY), unless offline.issues is \"local\".");
+  if (config.offline.issues !== "sonarqube" && config.offline.issues !== "local") {
+    problems.push(`offline.issues must be "sonarqube" or "local" (got "${String(config.offline.issues)}").`);
+  }
+  if (!Array.isArray(config.offline.tirionArgs) || config.offline.tirionArgs.some((a) => typeof a !== "string")) problems.push("offline.tirionArgs must be a list of strings.");
   if (!/^https?:\/\//.test(config.sonar.url)) problems.push(`sonar.url must be an http(s) URL (got "${config.sonar.url}").`);
   if (config.repo.github !== null && !/^[\w.-]+\/[\w.-]+$/.test(config.repo.github)) {
     problems.push(`repo.github must look like owner/name (got "${config.repo.github}").`);
@@ -296,6 +314,7 @@ function validate(config: NightShiftConfig): void {
   positive("checks.timeoutSeconds", config.checks.timeoutSeconds);
   positive("publish.gateTimeoutMinutes", config.publish.gateTimeoutMinutes);
   positive("publish.gatePollSeconds", config.publish.gatePollSeconds);
+  positive("offline.probeSeconds", config.offline.probeSeconds);
   if (config.rules.benchBelow <= 0 || config.rules.benchBelow >= 1) problems.push("rules.benchBelow must be between 0 and 1.");
   if (config.drill.minMinutes > config.drill.maxMinutes) problems.push("drill.minMinutes must not exceed drill.maxMinutes.");
   if (!Number.isInteger(config.drill.maxDrills) || config.drill.maxDrills < 0) problems.push("drill.maxDrills must be a whole number, 0 or more.");

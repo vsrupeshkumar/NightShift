@@ -6,6 +6,7 @@ import { readSecrets } from "../src/config.ts";
 import { prepareDemo, type PreparedDemo } from "../src/demo/demo.ts";
 import { git } from "../src/git.ts";
 import { NO_MODEL_NOTE, runNight, type NightResult } from "../src/night.ts";
+import { SonarClient, SonarError, type AnalysisTarget, type IssueFilter, type SonarIssue } from "../src/sonar.ts";
 import { effectStats, loadNight, nightPaths, readEffects, type NightState } from "../src/state.ts";
 import { crewEnv, tempDir } from "./helpers.ts";
 
@@ -35,6 +36,8 @@ describe("a night end to end (simulated SonarQube and Tirion)", () => {
     assert.equal(night.phase, "done");
     const outcome = Object.fromEntries(night.items.map((i) => [i.issue.rule.split(":").pop(), [i.status, i.attempts.length]]));
     assert.deepEqual(outcome, {
+      // The Night Order someone left for the crew: planned first, ahead of every SonarQube issue.
+      order: ["shipped", 1],
       S1481: ["shipped", 1],
       S1126: ["shipped", 1],
       // Attempt 1 brought in a `var`; SonarQube failed the gate, and Tirion's repair passed it.
@@ -52,7 +55,7 @@ describe("a night end to end (simulated SonarQube and Tirion)", () => {
       const ahead = await git(demo.repo, ["rev-list", "--count", `main..${item.branch}`], { allowFail: true });
       counts[item.issue.rule.split(":").pop() as string] = Number(ahead.stdout.trim() || 0);
     }
-    assert.deepEqual(counts, { S1481: 1, S1126: 1, S3358: 2, S2486: 0 });
+    assert.deepEqual(counts, { order: 1, S1481: 1, S1126: 1, S3358: 2, S2486: 0 });
     const message = (await git(demo.repo, ["log", "-1", "--format=%B", night.items[0]?.branch ?? ""])).stdout;
     assert.match(message, /Night-Shift-Run: /);
   });
@@ -63,7 +66,7 @@ describe("a night end to end (simulated SonarQube and Tirion)", () => {
     assert.deepEqual(stats.inFlightReruns, []);
     assert.deepEqual(stats.replays, []);
     assert.equal(stats.executions, stats.finished);
-    assert.equal(stats.executions, 5 * 8, "five attempts, eight steps each");
+    assert.equal(stats.executions, 6 * 8, "six attempts, eight steps each");
   });
 
   test("the morning report leads with what went wrong and follows SBAR", () => {
@@ -75,7 +78,7 @@ describe("a night end to end (simulated SonarQube and Tirion)", () => {
     assert.match(report, /The Inspector rejected the fix for S2486/);
     assert.match(report, /SonarQube failed attempt 1 at S3358[^\n]*S3504[^\n]*Tirion repaired it in attempt 2/);
     assert.match(report, /\*\*Finished steps repeated: 0\.\*\*/);
-    assert.match(report, /Review the 3 fixes that passed SonarQube's gate on their local branches/);
+    assert.match(report, /Review the 4 fixes that passed SonarQube's gate on their local branches/);
   });
 
   test("the HTML handover is self-contained: no scripts, nothing loaded from elsewhere", () => {
@@ -87,7 +90,7 @@ describe("a night end to end (simulated SonarQube and Tirion)", () => {
   });
 
   test("one receipt per attempt, and the evidence files exist", () => {
-    assert.equal(readdirSync(join(paths.runDir, "receipts")).length, 5);
+    assert.equal(readdirSync(join(paths.runDir, "receipts")).length, 6);
     for (const file of [paths.humanLog, paths.events, paths.effects]) assert.ok(existsSync(file), file);
     const receipt = readFileSync(join(paths.runDir, "receipts", readdirSync(join(paths.runDir, "receipts")).sort()[0] as string), "utf8");
     assert.match(receipt, /Tirion/);
@@ -125,6 +128,58 @@ describe("a night where Tirion cannot reach a model", () => {
         assert.equal(item.attempts.length, 0);
       }
       assert.ok(!night.items.some((item) => item.status === "rejected"), "a setup problem is never a rejected fix");
+    } finally {
+      demo.simulator.close();
+    }
+  });
+});
+
+describe("a night on Night Orders alone", () => {
+  test("when SonarQube refuses to list issues, the crew still carries out the order, and the report says why it had no issues", async () => {
+    const demo = await prepareDemo({ seed: 7, baseDir: tempDir("nightshift-orders-only-"), fixDelayMs: 0, analysisDelayMs: 50 });
+    try {
+      // A token that may read the quality gate but not browse issues: SonarQube answers 403, which is a refusal, not an outage.
+      class CannotBrowse extends SonarClient {
+        override async openIssues(target: AnalysisTarget, filter?: IssueFilter): Promise<SonarIssue[]> {
+          if (target.kind === "main") throw new SonarError("SonarQube refused /api/issues/search (HTTP 403): insufficient privileges", 403);
+          return super.openIssues(target, filter);
+        }
+      }
+      const sonar = new CannotBrowse({ url: demo.simulator.url, projectKey: "patient", organization: null, token: null });
+      const env = crewEnv(demo.env);
+      const result = await runNight({ config: demo.config, secrets: readSecrets(env), env, echo: false, sonar });
+      assert.equal(result.exitCode, 0, result.message);
+      assert.ok(result.night, result.message);
+      const paths = nightPaths(demo.config, result.night);
+      const night = loadNight(paths.state) as NightState;
+      assert.equal(night.plan?.source, "orders");
+      assert.deepEqual(
+        night.items.map((i) => [i.key, i.status]),
+        [["order-1", "shipped"]],
+      );
+      const log = readFileSync(paths.humanLog, "utf8");
+      assert.match(log, /No SonarQube issues tonight \(SonarQube refused \/api\/issues\/search \(HTTP 403\): insufficient privileges\); the crew works on the night's 1 order alone\./);
+      assert.match(log, /Dispatcher\s+1 Night Order; picked 1 for 4 of 20 risk points, left 0 for reasons in the report\./);
+      const report = readFileSync(paths.reportMd, "utf8");
+      assert.match(report, /The Dispatcher read no SonarQube issues \(SonarQube could not be asked\) and 1 Night Order, and picked 1 within the risk budget \(4 of 20 points\)\./);
+    } finally {
+      demo.simulator.close();
+    }
+  });
+
+  test("with no orders, a refusal to list issues still stops the night: there is nothing to work on", async () => {
+    const demo = await prepareDemo({ seed: 7, baseDir: tempDir("nightshift-refused-"), fixDelayMs: 0, analysisDelayMs: 50, order: false });
+    try {
+      class CannotBrowse extends SonarClient {
+        override async openIssues(): Promise<SonarIssue[]> {
+          throw new SonarError("SonarQube refused /api/issues/search (HTTP 403): insufficient privileges", 403);
+        }
+      }
+      const sonar = new CannotBrowse({ url: demo.simulator.url, projectKey: "patient", organization: null, token: null });
+      const env = crewEnv(demo.env);
+      const result = await runNight({ config: demo.config, secrets: readSecrets(env), env, echo: false, sonar });
+      assert.notEqual(result.exitCode, 0);
+      assert.match(result.message, /insufficient privileges/);
     } finally {
       demo.simulator.close();
     }

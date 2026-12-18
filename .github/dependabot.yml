@@ -7,6 +7,12 @@ updates:
     groups:
       omega:
         patterns: ["@future-agi/*"]
+      sonarjs:
+        patterns: ["eslint", "eslint-plugin-sonarjs", "@typescript-eslint/*"]
+    ignore:
+      # SonarSource's analyzer parses TypeScript through @typescript-eslint, which supports TypeScript below 6.1 only.
+      - dependency-name: typescript
+        versions: [">=6.1.0"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

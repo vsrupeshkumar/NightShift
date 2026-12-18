@@ -8,6 +8,10 @@ import { existsSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ConfigError, loadConfig, type NightShiftConfig, type Secrets } from "./config.ts";
+import type { NightState } from "./state.ts";
+import { cancelOrder, issueLabel, isOrder, leaveOrder, orderIssue, orderStatus, readOrders } from "./orders.ts";
+import type { SonarIssue } from "./sonar.ts";
+import { clockTime, formatDuration, isAlive, plural, readJsonLines, spot } from "./util.ts";
 
 const CLI = fileURLToPath(import.meta.url);
 
@@ -25,7 +29,7 @@ if (invokedDirectly && existsSync(".env")) process.loadEnvFile(".env");
 process.env.OMEGA_TELEMETRY ??= "0";
 const EXIT_USAGE = 2;
 
-const HELP = `Night Shift: a crew of AI agents that works through your SonarQube issues overnight.
+const HELP = `Night Shift: a crew of AI agents that works through your SonarQube issues, and the tasks you leave it, overnight.
 Omega runs the crew, Tirion makes each fix, SonarQube's quality gate decides, and a person merges.
 
 Usage: night-shift <command> [options]
@@ -33,11 +37,18 @@ Usage: night-shift <command> [options]
 Commands
   start      Start tonight's shift. A supervisor restarts the crew if it dies, and resumes where it stopped.
   status     Show the current night: phase, items, crew processes, drills and the last log lines.
-  plan       Dry run: show which issues the crew would take tonight, and why it would leave the rest.
+  order      Leave the crew a Night Order: a task in plain words for one file, done first at the next night and
+             checked like any fix. night-shift order "Add a test for refunds" --file test/report.test.js
+  orders     Show the Night Orders: waiting, taken on (and how each went), or cancelled.
+  plan       Dry run: show which orders and issues the crew would take tonight, and why it would leave the rest.
   report     Rebuild a night's morning report from its saved state (never delivers it).
+  sync       After a night the line went down: send out the fixes the crew held, ask SonarQube's gate, patrol once,
+             rebuild the report, and post the summary again where posting failed.
   demo       Run a whole night in about a minute with no keys: a SonarQube simulator and a scripted Tirion
              stand-in work on the example project in examples/patient.
   doctor     Check tools, tokens and access before a real night.
+  serve      Open the control room: a page on this machine that follows the night as the crew works it and takes
+             Night Orders. It needs no network, and only this machine can reach it.
 
 Options
   --config <file>   Config file (default: nightshift.config.json, or $NIGHTSHIFT_CONFIG)
@@ -45,8 +56,15 @@ Options
   --drill           Pull the plug on the crew at random times and bring it back (start)
   --seed <n>        Seed for the drill times, to replay a night's drills (start, demo)
   --no-supervisor   Run the crew in this process, with no restarts (start)
-  --night <id>      Which night (status, report)
+  --night <id>      Which night (status, report, sync)
   --pull-the-plug   Pull the plug on the crew four times mid-night, at chosen moments, and let it recover (demo)
+  --serve           Open the control room for the demo night, and keep it open after the night until Ctrl+C (demo)
+  --port <n>        The control room's port on 127.0.0.1 (serve, demo --serve; default 4747, 0 for any free port)
+  --file <path>     The one file a Night Order may change, relative to the repository (order)
+  --line <n>        The line the order is about, to show Tirion the code around it (order)
+  --cancel <id>     Take back a Night Order the crew has not taken on yet (order)
+  --cut-the-cable   Cut the line to SonarQube after the first fix: the crew keeps working on this machine, holds
+                    what it cannot send, and releases it when the line is back (demo)
   --park-at <point> Drill aid for a crew process: stop once at <point>:<step> (work, saved or journaled; brief to
                     record), such as journaled:commit, so the supervisor pulls the plug at that exact instant
   --quiet           Do not echo the night's log to the terminal
@@ -64,7 +82,13 @@ type Values = {
   quiet?: boolean;
   "no-supervisor"?: boolean;
   "pull-the-plug"?: boolean;
+  "cut-the-cable"?: boolean;
   "park-at"?: string;
+  file?: string;
+  line?: string;
+  cancel?: string;
+  serve?: boolean;
+  port?: string;
   help?: boolean;
 };
 
@@ -82,7 +106,13 @@ function parse(argv: readonly string[]): { command: string | undefined; values: 
       quiet: { type: "boolean", short: "q" },
       "no-supervisor": { type: "boolean" },
       "pull-the-plug": { type: "boolean" },
+      "cut-the-cable": { type: "boolean" },
       "park-at": { type: "string" },
+      file: { type: "string" },
+      line: { type: "string" },
+      cancel: { type: "string" },
+      serve: { type: "boolean" },
+      port: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -104,15 +134,6 @@ function parseSeed(raw: string | undefined, fallback: number | null): number {
 class UsageError extends Error {
   override readonly name = "UsageError";
 }
-
-const isAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
 
 /** One crew process. A stop signal is written into the night's record, so the morning report can tell it from a crash. */
 async function worker(config: NightShiftConfig, secrets: Secrets, values: Values): Promise<number> {
@@ -174,20 +195,30 @@ async function start(values: Values): Promise<number> {
   });
 }
 
+type StateModule = typeof import("./state.ts");
+
+/** A night's paths and saved state, or null after saying it has none. */
+function savedNight(state: StateModule, config: NightShiftConfig, id: string): { paths: ReturnType<StateModule["nightPaths"]>; night: NightState } | null {
+  const paths = state.nightPaths(config, id);
+  const night = state.loadNight(paths.state);
+  if (!night) {
+    console.log(`Night ${id} has no saved state at ${paths.state}.`);
+    return null;
+  }
+  return { paths, night };
+}
+
 async function status(values: Values): Promise<number> {
   const { config } = load(values);
-  const [state, { formatDuration, clockTime, readJsonLines }] = await Promise.all([import("./state.ts"), import("./util.ts")]);
+  const state = await import("./state.ts");
   const id = values.night ?? state.currentNightId(config);
   if (!id) {
     console.log("No night on record yet. Start one with `night-shift start`, or watch one with `night-shift demo`.");
     return 0;
   }
-  const paths = state.nightPaths(config, id);
-  const night = state.loadNight(paths.state);
-  if (!night) {
-    console.log(`Night ${id} has no saved state at ${paths.state}.`);
-    return 1;
-  }
+  const saved = savedNight(state, config, id);
+  if (!saved) return 1;
+  const { paths, night } = saved;
   const left = Date.parse(night.endAt) - Date.now();
   const last = night.processes.at(-1);
   const restarts = Math.max(0, night.processes.length - 1);
@@ -207,7 +238,7 @@ async function status(values: Values): Promise<number> {
       let where = "";
       if (item.pr) where = item.pr.local ? `branch ${item.pr.branch}` : `PR #${item.pr.number}`;
       console.log(
-        `    ${item.status.padEnd(14)} ${`${item.issue.rule.split(":").pop()} in ${item.issue.path}${item.issue.line ? `:${item.issue.line}` : ""}`.padEnd(40)} ${`attempts ${item.attempts.length}`.padEnd(11)} ${where}`,
+        `    ${item.status.padEnd(14)} ${issueLabel(item.issue).padEnd(40)} ${`attempts ${item.attempts.length}`.padEnd(11)} ${where}`,
       );
     }
   }
@@ -219,6 +250,9 @@ async function status(values: Values): Promise<number> {
   if (night.phase === "done") console.log(`  Morning report: ${paths.reportMd}`);
   return 0;
 }
+
+/** How the dry run names what it would take or leave: an order by its number, an issue by its rule. */
+const planLabel = (issue: SonarIssue): string => (isOrder(issue) ? issueLabel(issue) : `${issue.rule} in ${spot(issue)}`);
 
 async function planCommand(values: Values): Promise<number> {
   const { config, secrets } = load(values);
@@ -235,16 +269,19 @@ async function planCommand(values: Values): Promise<number> {
   const issues = await sonar.openIssues({ kind: "main" });
   const trust = await new TrustLedger(state.statePaths(config).trust).snapshot(config.rules.benchAfter, config.rules.benchBelow);
   const files = new Set((await git.git(config.repo.path, ["ls-tree", "-r", "--name-only", base.sha])).stdout.split("\n"));
-  const result = plan({ issues, config, trust, fileExists: (path) => files.has(path) });
-  console.log(`Dry run against ${base.ref} (${base.sha.slice(0, 7)}): ${issues.length} open issues in ${config.sonar.projectKey}. Nothing is changed.`);
+  const orders = readOrders(config.stateDir).filter((o) => o.status === "waiting").map(orderIssue);
+  const result = plan({ issues, orders, config, trust, fileExists: (path) => files.has(path) });
+  const ordersNote = orders.length ? ` and ${plural(orders.length, "Night Order")} waiting` : "";
+  console.log(`Dry run against ${base.ref} (${base.sha.slice(0, 7)}): ${issues.length} open issues in ${config.sonar.projectKey}${ordersNote}. Nothing is changed.`);
   console.log(`\nTonight the crew would take ${result.picked.length}, for ${result.budget.used} of ${result.budget.total} risk points:`);
   for (const [i, p] of result.picked.entries()) {
-    console.log(`  ${String(i + 1).padStart(2)}. ${p.issue.rule} in ${p.issue.path}${p.issue.line ? `:${p.issue.line}` : ""} [${p.issue.severity}] risk ${p.risk}, trust ${p.trust.toFixed(2)}`);
+    const detail = isOrder(p.issue) ? `risk ${p.risk}` : `[${p.issue.severity}] risk ${p.risk}, trust ${p.trust.toFixed(2)}`;
+    console.log(`  ${String(i + 1).padStart(2)}. ${planLabel(p.issue)} ${detail}`);
     console.log(`      ${p.issue.message}`);
   }
   if (result.skipped.length) {
     console.log(`\nIt would leave ${result.skipped.length}:`);
-    for (const s of result.skipped) console.log(`  - ${s.issue.rule} in ${s.issue.path}${s.issue.line ? `:${s.issue.line}` : ""}: ${s.reason}`);
+    for (const s of result.skipped) console.log(`  - ${planLabel(s.issue)}: ${s.reason}`);
   }
   const benched = [...trust.values()].filter((t) => t.benched);
   if (benched.length) console.log(`\nBenched rules: ${benched.map((t) => `${t.rule} (trust ${t.mean.toFixed(2)} after ${t.judged})`).join(", ")}.`);
@@ -259,15 +296,63 @@ async function reportCommand(values: Values): Promise<number> {
     console.log("No night on record yet.");
     return 1;
   }
-  const paths = state.nightPaths(config, id);
-  const night = state.loadNight(paths.state);
-  if (!night) {
-    console.log(`Night ${id} has no saved state at ${paths.state}.`);
-    return 1;
-  }
+  const saved = savedNight(state, config, id);
+  if (!saved) return 1;
+  const { paths, night } = saved;
   const scribe = scribeModel(config.model, process.env, (reason) => console.error(`Scribe: ${reason}`));
   const written = await writeReport({ night, config, paths, trust: new TrustLedger(state.statePaths(config).trust), scribe, env: process.env, deliver: false });
   console.log(`${night.phase === "done" ? "Rebuilt" : `Wrote an interim report (the night is still in phase ${night.phase}):`} ${written.markdownPath} and ${written.htmlPath}`);
+  return 0;
+}
+
+async function syncCommand(values: Values): Promise<number> {
+  const { config, secrets } = load(values);
+  const { syncNight } = await import("./sync.ts");
+  const result = await syncNight({ config, secrets, env: process.env, night: values.night, echo: !values.quiet });
+  console.log(result.message);
+  return result.exitCode;
+}
+
+/** `night-shift order "<text>" --file <path>`, or `night-shift order --cancel <id>`. */
+async function orderCommand(values: Values, words: readonly string[]): Promise<number> {
+  const { config } = load(values);
+  if (values.cancel !== undefined) {
+    if (words.length || values.file) throw new UsageError("--cancel takes only the order's number: night-shift order --cancel 3");
+    const id = Number(values.cancel);
+    if (!Number.isInteger(id) || id < 1) throw new UsageError(`--cancel needs an order's number (got "${values.cancel}").`);
+    const result = cancelOrder(config.stateDir, id);
+    if (!result.ok) {
+      console.error(result.error);
+      return 1;
+    }
+    console.log(`Cancelled order ${id}: "${result.order.text}".`);
+    return 0;
+  }
+  if (!values.file) throw new UsageError('An order names the one file it may change: night-shift order "<what to do>" --file <path> [--line <n>]');
+  const line = values.line === undefined ? null : Number(values.line);
+  if (line !== null && (!Number.isInteger(line) || line < 1)) throw new UsageError(`--line must be a whole number from 1 (got "${values.line}").`);
+  const result = leaveOrder(config, { text: words.join(" "), file: values.file, line });
+  if (!result.ok) throw new UsageError(result.error);
+  const { order } = result;
+  console.log(`Order ${order.id} is in: ${spot(order)}: "${order.text}"`);
+  console.log("The crew takes it first at the next night (night-shift start), checks it like any fix, and opens a draft PR for you to review.");
+  console.log(`See every order with \`night-shift orders\`; take this one back with \`night-shift order --cancel ${order.id}\`.`);
+  return 0;
+}
+
+async function ordersCommand(values: Values): Promise<number> {
+  const { config } = load(values);
+  const state = await import("./state.ts");
+  const orders = readOrders(config.stateDir);
+  if (!orders.length) {
+    console.log('No Night Orders yet. Leave one with: night-shift order "<what to do>" --file <path>');
+    return 0;
+  }
+  const nightOf = state.nightReader(config);
+  for (const order of orders) {
+    console.log(`  ${String(order.id).padStart(3)}. ${orderStatus(order, nightOf).padEnd(34)} ${spot(order)}`);
+    console.log(`       "${order.text}"`);
+  }
   return 0;
 }
 
@@ -286,8 +371,38 @@ async function doctorCommand(values: Values): Promise<number> {
 }
 
 async function demoCommand(values: Values): Promise<number> {
+  const port = parsePort(values.port);
+  if (port !== undefined && !values.serve) throw new UsageError("--port is for the control room: night-shift demo --serve --port <n>");
   const { runDemo } = await import("./demo/demo.ts");
-  return runDemo({ pullThePlug: Boolean(values["pull-the-plug"]), quiet: Boolean(values.quiet), seed: parseSeed(values.seed, 7) });
+  return runDemo({
+    pullThePlug: Boolean(values["pull-the-plug"]),
+    cutTheCable: Boolean(values["cut-the-cable"]),
+    quiet: Boolean(values.quiet),
+    seed: parseSeed(values.seed, 7),
+    serve: values.serve ? { port } : undefined,
+  });
+}
+
+/** The control room's port, or undefined for its default. */
+function parsePort(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const port = Number(raw);
+  if (!/^\d+$/.test(raw) || port > 65_535) throw new UsageError(`--port must be a whole number from 0 to 65535 (got "${raw}"); 0 picks any free port.`);
+  return port;
+}
+
+/** `night-shift serve`: the control room, open until Ctrl+C. */
+async function serveCommand(values: Values): Promise<number> {
+  const { config } = load(values);
+  const port = parsePort(values.port);
+  const { startControlRoom, stopSignal } = await import("./serve.ts");
+  const room = await startControlRoom({ config, port });
+  console.log(`Night Shift control room for ${config.sonar.projectKey}: ${room.url}`);
+  console.log("Open the link in a browser on this machine: it carries the page's key, and nothing else can reach the page. Ctrl+C closes it.");
+  await stopSignal();
+  await room.close();
+  console.log("Control room closed.");
+  return 0;
 }
 
 export async function main(argv: readonly string[]): Promise<number> {
@@ -303,7 +418,8 @@ export async function main(argv: readonly string[]): Promise<number> {
     console.log(HELP);
     return command === undefined && !values.help ? EXIT_USAGE : 0;
   }
-  if (extra.length) {
+  // Only an order takes words of its own: the task, as a person would say it.
+  if (extra.length && command !== "order") {
     console.error(`Unexpected argument${extra.length === 1 ? "" : "s"}: ${extra.join(" ")}\n\n${HELP}`);
     return EXIT_USAGE;
   }
@@ -312,8 +428,12 @@ export async function main(argv: readonly string[]): Promise<number> {
     status,
     plan: planCommand,
     report: reportCommand,
+    sync: syncCommand,
     doctor: doctorCommand,
     demo: demoCommand,
+    order: (v) => orderCommand(v, extra),
+    orders: ordersCommand,
+    serve: serveCommand,
   };
   const run = commands[command];
   if (!run) {

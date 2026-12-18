@@ -4,7 +4,7 @@ import type { NightShiftConfig } from "./config.ts";
 import { safeName } from "./git.ts";
 import type { TestRun } from "./inspector.ts";
 import type { GateCondition, GateState, SonarIssue } from "./sonar.ts";
-import { readJson, readJsonLines, writeJsonAtomic } from "./util.ts";
+import { isAlive, readJson, readJsonLines, writeJsonAtomic } from "./util.ts";
 
 export type Phase = "planning" | "working" | "patrol" | "reporting" | "done";
 
@@ -12,6 +12,8 @@ export type ItemStatus =
   | "queued"
   | "working"
   | "awaiting-gate"
+  /** Fixed, checked and committed, but the network was down: it goes out when the line is back. */
+  | "held"
   | "shipped"
   | "rejected"
   | "gate-failed"
@@ -44,7 +46,14 @@ export interface FoundIssue {
   readonly message: string;
 }
 
-export type Verdict = "shipped" | "awaiting-gate" | "rejected" | "gate-failed" | "error";
+export type Verdict = "shipped" | "awaiting-gate" | "held" | "rejected" | "gate-failed" | "error";
+
+/** A stretch of the night when SonarQube or GitHub could not be reached. */
+export interface Outage {
+  readonly from: string;
+  to: string | null;
+  readonly reason: string;
+}
 
 /** What one attempt at one issue came to. The `record` step writes it, so it survives a kill right after. */
 export interface AttemptOutcome {
@@ -128,7 +137,16 @@ export interface NightState {
     readonly testCommand: string;
   };
   base: { readonly ref: string; readonly sha: string; readonly tests: TestRun } | null;
-  plan: { readonly considered: number; readonly budget: { total: number; used: number }; readonly skipped: readonly SkippedRecord[] } | null;
+  plan: {
+    readonly considered: number;
+    /** Night Orders considered. Absent in nights recorded before the crew took orders. */
+    readonly orders?: number;
+    readonly budget: { total: number; used: number };
+    readonly skipped: readonly SkippedRecord[];
+    /** Where the issues came from: SonarQube, its last snapshot on this machine, SonarSource's analyzer here, or nowhere (orders only). */
+    readonly source?: IssueSource;
+    readonly sourceNote?: string;
+  } | null;
   items: NightItem[];
   processes: ProcessRecord[];
   notes: string[];
@@ -136,7 +154,11 @@ export interface NightState {
   lastPatrolAt: string | null;
   delivered: { slack: string; discord: string } | null;
   finishedAt: string | null;
+  /** When the line was down tonight. Absent in nights recorded before the crew watched the line. */
+  outages?: Outage[];
 }
+
+export type IssueSource = "sonarqube" | "snapshot" | "analyzer" | "orders";
 
 export function nightPaths(config: Pick<NightShiftConfig, "stateDir" | "runsDir">, nightId: string) {
   const nightDir = join(config.stateDir, "nights", nightId);
@@ -180,6 +202,15 @@ export function loadNight(path: string): NightState | undefined {
   return readJson<NightState>(path);
 }
 
+/** Reads nights by id, each at most once: orders taken on by the same night share one read. */
+export function nightReader(config: Pick<NightShiftConfig, "stateDir" | "runsDir">): (id: string) => NightState | undefined {
+  const nights = new Map<string, NightState | undefined>();
+  return (id) => {
+    if (!nights.has(id)) nights.set(id, loadNight(nightPaths(config, id).state));
+    return nights.get(id);
+  };
+}
+
 export function saveNight(path: string, state: NightState): void {
   writeJsonAtomic(path, state);
 }
@@ -197,15 +228,6 @@ export function setCurrentNight(config: Pick<NightShiftConfig, "stateDir">, id: 
   writeFileSync(`${file}.tmp`, `${id}\n`);
   renameSync(`${file}.tmp`, file);
 }
-
-const isAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
 
 export type LockResult = { readonly ok: true; readonly tookOverFrom: number | null; release(): void } | { readonly ok: false; readonly heldBy: number };
 

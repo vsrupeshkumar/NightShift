@@ -43,6 +43,8 @@ export interface TirionRequest {
   readonly env: Record<string, string>;
   /** Wait before rerunning after a lost provider connection (exit 75). */
   readonly retryDelayMs?: number;
+  /** The one-line instruction that comes with the brief. Default: fix the SonarQube issue. */
+  readonly instruction?: string;
 }
 
 /** Variables the Fixer never gets, whatever the config says: publishing is the Courier's job. */
@@ -51,11 +53,15 @@ export const NEVER_PASS: readonly string[] = ["GITHUB_TOKEN", "GH_TOKEN", "SONAR
 export const FIXER_INSTRUCTION =
   "Fix the one SonarQube issue described below with the smallest safe change. Do not commit, push or open a pull request.";
 
-export function tirionArgs(request: Pick<TirionRequest, "baseArgs" | "worktree" | "access" | "timeoutSeconds" | "answerFile">): string[] {
+/** The instruction for a Night Order: a task a person wrote in plain words. */
+export const ORDER_INSTRUCTION =
+  "Carry out the one Night Order described below with the smallest safe change. Do not commit, push or open a pull request.";
+
+export function tirionArgs(request: Pick<TirionRequest, "baseArgs" | "worktree" | "access" | "timeoutSeconds" | "answerFile" | "instruction">): string[] {
   return [
     ...request.baseArgs,
     "--prompt",
-    FIXER_INSTRUCTION,
+    request.instruction ?? FIXER_INSTRUCTION,
     "--cd",
     request.worktree,
     "--access",

@@ -64,11 +64,14 @@ export function execArgv(command: string, args: readonly string[], options: Exec
             child.kill("SIGTERM");
             setTimeout(() => child.kill("SIGKILL"), 5_000).unref();
           }, options.timeoutMs);
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout = (stdout + chunk.toString("utf8")).slice(-keep);
+    // Decoding on the stream keeps a character whose bytes straddle two chunks whole.
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout = (stdout + chunk).slice(-keep);
     });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr = (stderr + chunk.toString("utf8")).slice(-keep);
+    child.stderr.on("data", (chunk: string) => {
+      stderr = (stderr + chunk).slice(-keep);
     });
     child.on("error", (error) => {
       if (timer) clearTimeout(timer);
@@ -237,3 +240,18 @@ export function numberUnitPairs(text: string): [number, string][] | null {
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
+
+/** A place in the code as people write it: `path:line`, or the path alone when there is no line. */
+export function spot(where: { readonly path: string; readonly line?: number | null }): string {
+  return where.line ? `${where.path}:${where.line}` : where.path;
+}
+
+/** True when a process with this pid is running, including one this user may not signal (EPERM). */
+export const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
