@@ -69,3 +69,18 @@
 | SonarSource rules | `eslint-plugin-sonarjs` scan over `src/` | 58 code smells, the same count as before this change; 0 bugs, 0 vulnerabilities |
 | Duplication | `jscpd` 4, `--min-tokens 50`, over `src/` | 3 clones, 1.87%: two are the font licences (the same OFL text by design), one is the shared `<head>` of the control room's two HTML pages; 0 clones in TypeScript or JavaScript |
 | HawkScan (DAST) | — | Not run: no `HAWK_API_KEY` (the user declined to add one) |
+
+## 2026-12-18: detected setup and `night-shift init`
+
+| Check | Command | Result |
+|---|---|---|
+| Types | `npx tsc --noEmit` | Passed |
+| Tests and coverage | `npm run coverage` | Passed: 183 tests, 0 failed; 96.51% lines, 84.48% branches, 91.55% functions on `src/`; `detect.ts` 98.37% lines, `init.ts` 100% lines |
+| New tests | `node --test test/init.test.ts` | Passed: 8 tests (re-run after the last `detect.ts` edit) |
+| Browser | `npm run test:browser` | Passed: 1 test |
+| Pull the plug | `npm run demo:plug` | Passed: exit 0 |
+| Real `init` | `night-shift init --repo app` on a throwaway repository with a GitHub remote and an npm lockfile, with no tokens in the environment | Detected `acme/shop`, base `main`, SonarQube Cloud key `acme_shop`, `npm ci` and `npm test`; wrote the config, a `.env` of 8 empty lines with mode 600, and `.gitignore`; listed the keys as missing with their pages |
+| SonarSource rules | `eslint-plugin-sonarjs` scan over `src/` | 59 code smells, 1 more than before: `no-os-command-from-path` for the `git` call in `detect.ts` (git runs from `PATH` by design, see decisions); 0 bugs, 0 vulnerabilities |
+| Duplication | `jscpd` 4, `--min-tokens 50`, over `src/` | 3 clones, 1.81%, the same three as before; 0 in TypeScript or JavaScript |
+| HawkScan (DAST) | — | Not run: no `HAWK_API_KEY` |
+| SonarQube Cloud gate | CI step | Not run: no `SONAR_TOKEN` repository secret yet |

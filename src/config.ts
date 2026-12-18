@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
+import { detectRepo, NOTHING as NOTHING_DETECTED, type Detected } from "./detect.ts";
 
 export type IssueType = "CODE_SMELL" | "BUG" | "VULNERABILITY";
 export type Severity = "INFO" | "MINOR" | "MAJOR" | "CRITICAL" | "BLOCKER";
@@ -219,13 +220,37 @@ export interface LoadOptions {
   readonly configPath?: string;
   readonly cwd?: string;
   readonly env?: NodeJS.ProcessEnv;
+  /** Fill what the file leaves out from the repository itself (default: yes, unless NIGHTSHIFT_DETECT=0). */
+  readonly detect?: boolean;
 }
 
-export function loadConfig(options: LoadOptions = {}): { config: NightShiftConfig; secrets: Secrets; source: string } {
+/** What the repository says about itself, under the file: detection only replaces defaults. */
+function withDetected(config: NightShiftConfig, found: Detected): NightShiftConfig {
+  return {
+    ...config,
+    repo: { ...config.repo, github: found.github ?? config.repo.github, baseBranch: found.baseBranch ?? config.repo.baseBranch },
+    sonar: {
+      ...config.sonar,
+      url: found.sonar.url ?? config.sonar.url,
+      organization: found.sonar.organization ?? config.sonar.organization,
+      projectKey: found.sonar.projectKey ?? config.sonar.projectKey,
+    },
+    checks: { ...config.checks, setup: found.setup ?? config.checks.setup, test: found.test ?? config.checks.test },
+  };
+}
+
+/** The repository folder and remote a config file (or the environment) points at, before anything is merged. */
+function targetOf(file: Json, env: NodeJS.ProcessEnv, base: string): { path: string; remote: string } {
+  const repo = isObject(file.repo) ? file.repo : {};
+  const path = env.NIGHTSHIFT_REPO_PATH?.trim() || (typeof repo.path === "string" ? repo.path : ".");
+  return { path: absolute(base, path), remote: typeof repo.remote === "string" ? repo.remote : "origin" };
+}
+
+export function loadConfig(options: LoadOptions = {}): { config: NightShiftConfig; secrets: Secrets; source: string; detected: Detected } {
   const cwd = options.cwd ?? process.cwd();
   const env = options.env ?? process.env;
   const path = resolve(cwd, options.configPath ?? env.NIGHTSHIFT_CONFIG ?? "nightshift.config.json");
-  let config = defaultConfig();
+  let file: Json = {};
   let source = "defaults";
   if (existsSync(path)) {
     let parsed: unknown;
@@ -235,13 +260,17 @@ export function loadConfig(options: LoadOptions = {}): { config: NightShiftConfi
       throw new ConfigError(`${path} is not valid JSON: ${(error as Error).message}`);
     }
     if (!isObject(parsed)) throw new ConfigError(`${path} must hold a JSON object.`);
-    config = mergeSections(config, parsed);
+    file = parsed;
     source = path;
   } else if (options.configPath) {
     throw new ConfigError(`No config file at ${path}.`);
   }
-  config = applyEnv(config, env);
   const base = existsSync(path) ? dirname(path) : cwd;
+  const detect = options.detect ?? env.NIGHTSHIFT_DETECT?.trim() !== "0";
+  const target = targetOf(file, env, base);
+  const detected = detect ? detectRepo(target.path, target.remote) : NOTHING_DETECTED;
+  let config = mergeSections(withDetected(defaultConfig(), detected), file);
+  config = applyEnv(config, env);
   config = {
     ...config,
     repo: { ...config.repo, path: absolute(base, config.repo.path) },
@@ -249,7 +278,7 @@ export function loadConfig(options: LoadOptions = {}): { config: NightShiftConfi
     runsDir: absolute(base, config.runsDir),
   };
   validate(config);
-  return { config, secrets: readSecrets(env), source };
+  return { config, secrets: readSecrets(env), source, detected };
 }
 
 function absolute(base: string, path: string): string {

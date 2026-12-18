@@ -191,7 +191,9 @@ crew starts, and keeps it open after the night until Ctrl+C.
 | File | Role |
 |---|---|
 | `cli.ts` | Commands, flags, exit codes; loads `.env` when run as a program |
-| `config.ts` | Defaults, the config file, environment overrides, validation, secrets, Vortex variables |
+| `config.ts` | Defaults, detected values, the config file, environment overrides, validation, secrets, Vortex variables |
+| `detect.ts` | Reads the target repository: GitHub name and base branch from git, the SonarQube project, setup and test commands from the lockfile or build file |
+| `init.ts` | `night-shift init`: writes `nightshift.config.json` and a `.env` of empty keys from what `detect.ts` found, and lists the keys and the pages to get them |
 | `supervisor.ts` | The crew's parent: restarts, drills, crash-loop limit |
 | `night.ts` | The night's phases, the work loop, repairs, the patrol |
 | `workflow.ts` | The eight-step Omega workflow, saved step results, the Scribe's cached answers |

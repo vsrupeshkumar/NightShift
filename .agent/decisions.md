@@ -71,3 +71,19 @@
 - **Status pills drop the emoji** in the control room and the HTML report; the square already carries the tone. The
   Markdown report keeps them.
 - **The browser test runs with reduced motion**, so a smooth scroll is never caught half-way in a screenshot.
+
+## 2026-12-18: setup that follows the repository
+
+- **Settings are detected, not typed.** The user asked for nothing static. `loadConfig` now merges, lowest first:
+  defaults, what `detect.ts` reads from the target repository (git remote, base branch, `sonar-project.properties` or
+  SonarQube Cloud's `owner_name` import key, the setup and test commands from the lockfile or build file), the config
+  file, then the environment. Detection never overrides a value someone wrote down. `NIGHTSHIFT_DETECT=0` turns it off,
+  and the tests that check precedence use it.
+- **`night-shift init` writes only what it found** and never replaces a file without `--force`. The `.env` it writes has
+  every key empty and mode 0600, and it is added to `.gitignore`. The command reports a key as set or missing by
+  presence only; it never prints a value.
+- **Detection stays synchronous.** `loadConfig` is sync and has many callers, so `detect.ts` runs its read-only git
+  lookups with `execFileSync`, under the same guards as `git.ts` (no shell, no credential prompt, no optional locks) and
+  a 5-second timeout. SonarJS flags the bare `git` name (`no-os-command-from-path`); every git call in the project runs
+  git from `PATH` by design, as the README's requirements say.
+- **`doctor` names the page** for a missing SonarQube or GitHub token, from the same key list `init` prints.
