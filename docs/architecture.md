@@ -177,9 +177,9 @@ room's answers, which carry no CORS headers, and it cannot get the token.
 
 Every answer carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`,
 `Cache-Control: no-store`, and same-origin opener and resource policies. The page's Content Security Policy is
-`default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:`, with `base-uri`,
+`default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'`, with `base-uri`,
 `form-action` and `frame-ancestors` set to `'none'`; it has no inline script or style, and the browser test fails on
-any violation. The morning report keeps its inline styles and is served with no script allowed. A receipt's route
+any violation. The morning report keeps its inline styles and inline fonts (`font-src data:`) and is served with no script allowed. The page's three typefaces (EB Garamond, Figtree, Geist Mono, under the SIL Open Font License, in `src/control-room/fonts/`) come from `/fonts/<name>.woff2`, which needs no key, so the locked page has them too; nothing is fetched from the internet. A receipt's route
 admits one file name, with no slash and no leading dot, from the night's receipts folder. The night log is served from
 its last 512 KB.
 

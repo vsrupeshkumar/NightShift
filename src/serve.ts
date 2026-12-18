@@ -19,6 +19,7 @@ import type { AddressInfo } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { NightShiftConfig } from "./config.ts";
+import { fontFaces, loadFonts } from "./fonts.ts";
 import { git } from "./git.ts";
 import type { LogEvent } from "./log.ts";
 import { cancelOrder, issueLabel, isOrder, leaveOrder, orderNumber, orderStatus, readOrders, type NightOrder } from "./orders.ts";
@@ -52,10 +53,10 @@ const SECURITY_HEADERS = {
 } as const;
 /** Everything but the page and the report: nothing loads, nothing runs. */
 const STRICT_CSP = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-/** The page: its own script and stylesheet, and requests back to this control room; no inline script, no other origin. */
-const PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-/** The morning report is one self-contained page with its styles inline and no script. */
-const REPORT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/** The page: its own script, stylesheet and fonts, and requests back to this control room; no inline script, no other origin. */
+const PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/** The morning report is one self-contained page with its styles and fonts inline and no script. */
+const REPORT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /** One thing the crew took on tonight, as the page shows it. */
 export interface ItemView {
@@ -275,7 +276,7 @@ async function orderableFiles(config: NightShiftConfig): Promise<string[]> {
 interface Reply {
   readonly status: number;
   readonly type: string;
-  readonly body: string;
+  readonly body: string | Buffer;
   readonly headers?: Readonly<Record<string, string>>;
 }
 
@@ -287,11 +288,14 @@ interface Assets {
   readonly locked: string;
   readonly js: string;
   readonly css: string;
+  readonly fonts: ReadonlyMap<string, Buffer>;
 }
 
 function loadAssets(): Assets {
   const read = (name: string) => readFileSync(join(ASSETS, name), "utf8");
-  return { page: read("index.html"), locked: read("locked.html"), js: read("app.js"), css: `${PALETTE}\n${read("app.css")}` };
+  const fonts = loadFonts();
+  const css = `${PALETTE}\n${fontFaces("served", fonts)}\n${read("app.css")}`;
+  return { page: read("index.html"), locked: read("locked.html"), js: read("app.js"), css, fonts };
 }
 
 interface Context {
@@ -441,6 +445,7 @@ const READ = ["GET", "HEAD"] as const;
 const ROUTES: readonly Route[] = [
   { path: /^\/$/, methods: READ, access: "open", handle: home },
   { path: /^\/app\.(js|css)$/, methods: READ, access: "open", handle: (_req, ctx, _url, m) => asset(ctx, m[1]) },
+  { path: /^\/fonts\/([\w-]+\.woff2)$/, methods: READ, access: "open", handle: (_req, ctx, _url, m) => font(ctx, m[1] ?? "") },
   { path: /^\/api\/state$/, methods: READ, access: "read", handle: (_req, ctx) => json(200, controlRoomState(ctx.config)) },
   { path: /^\/api\/files$/, methods: READ, access: "read", handle: async (_req, ctx) => json(200, { files: await ctx.files() }) },
   { path: /^\/api\/orders$/, methods: ["POST"], access: "write", handle: postOrder },
@@ -453,6 +458,13 @@ const ROUTES: readonly Route[] = [
 function asset(ctx: Context, kind: string | undefined): Reply {
   if (kind === "js") return { status: 200, type: "text/javascript; charset=utf-8", body: ctx.assets.js };
   return { status: 200, type: "text/css; charset=utf-8", body: ctx.assets.css };
+}
+
+/** A font of the page's look. Fonts hold nothing of the night, so the locked page may have them too, and the browser may keep them. */
+function font(ctx: Context, name: string): Reply {
+  const body = ctx.assets.fonts.get(name);
+  if (!body) return text(404, "There is no such font here.");
+  return { status: 200, type: "font/woff2", body, headers: { "Cache-Control": "max-age=86400" } };
 }
 
 async function dispatch(req: IncomingMessage, ctx: Context): Promise<Reply> {
@@ -471,7 +483,7 @@ async function dispatch(req: IncomingMessage, ctx: Context): Promise<Reply> {
 }
 
 function send(res: ServerResponse, reply: Reply): void {
-  const body = Buffer.from(reply.body, "utf8");
+  const body = typeof reply.body === "string" ? Buffer.from(reply.body, "utf8") : reply.body;
   res.writeHead(reply.status, {
     ...SECURITY_HEADERS,
     "Content-Security-Policy": STRICT_CSP,

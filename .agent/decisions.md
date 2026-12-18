@@ -56,3 +56,18 @@
   `test/serve.test.ts` covers the server over HTTP in CI.
 - **The page shows the morning report's own plan sentence** (`planSentence`), so the two cannot disagree.
 
+
+## 2026-12-18: the control room and the morning report in the first version's look
+
+- **Ported the look, not the old app.** The user asked for the first UI's look with the current features. The tokens
+  come from the old `web/src/theme.css` (commit 0b11b47): cream paper with grain, ink rules, 2px corners, hard 3px
+  shadows, deep blue, coral and chrome yellow, the dither strip on the bar, mono uppercase nav with a yellow active tab,
+  a serif headline and a giant wordmark. Every id, route, check and behaviour of the control room is unchanged.
+- **Fonts are bundled, not fetched** (EB Garamond, Figtree, Geist Mono; Fontsource 5.3.1 variable Latin subsets, OFL
+  1.1, licences beside them): the control room must work with no network. The page loads them from `/fonts/`
+  (`font-src 'self'`); the morning report inlines them as data URLs so the file stays self-contained.
+- **The help button lives in the bar**, not bottom-left as in the old app: on this page the corner button covered the
+  table and log text. Its panel is anchored under it (CSS anchor positioning, with a fixed fallback).
+- **Status pills drop the emoji** in the control room and the HTML report; the square already carries the tone. The
+  Markdown report keeps them.
+- **The browser test runs with reduced motion**, so a smooth scroll is never caught half-way in a screenshot.

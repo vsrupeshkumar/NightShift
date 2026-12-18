@@ -57,3 +57,15 @@
 | Real GitHub PRs | — | Not run: only the fake GitHub API |
 | Six-hour unattended night | — | Not run: needs the real tools and a night |
 | HawkScan (DAST) | — | Not applicable so far: a CLI with no web app; no `HAWK_API_KEY` |
+
+## 2026-12-18: the old look (control room, locked page, HTML morning report)
+
+| Check | Command | Result |
+|---|---|---|
+| Types | `npx tsc --noEmit` | Passed |
+| Tests and coverage | `npm run coverage` | Passed: 175 tests, 0 failed; 96.54% lines, 84.22% branches, 91.40% functions on `src/` |
+| Browser | `SCREENSHOTS=… npm run test:browser` (Chromium, Playwright) | Passed: 1 test; no script error, no CSP violation |
+| Visual review | A Playwright script over a demo night: empty, working and done states, help panel, locked page, the report at 1280 px and on an iPhone 13 | Reviewed by eye; all four fonts report `loaded` on both pages; the only console error is the locked page's expected 401 |
+| SonarSource rules | `eslint-plugin-sonarjs` scan over `src/` | 58 code smells, the same count as before this change; 0 bugs, 0 vulnerabilities |
+| Duplication | `jscpd` 4, `--min-tokens 50`, over `src/` | 3 clones, 1.87%: two are the font licences (the same OFL text by design), one is the shared `<head>` of the control room's two HTML pages; 0 clones in TypeScript or JavaScript |
+| HawkScan (DAST) | — | Not run: no `HAWK_API_KEY` (the user declined to add one) |

@@ -86,6 +86,7 @@ describe("a night end to end (simulated SonarQube and Tirion)", () => {
     assert.match(html, /^<!doctype html>/i);
     assert.doesNotMatch(html, /<script/i);
     assert.doesNotMatch(html, /(src|href)="https?:/i);
+    assert.match(html, /@font-face\{font-family:"EB Garamond";[^}]*src:url\(data:font\/woff2;base64,/, "its fonts are inside it");
     assert.doesNotMatch(html, /_Simulated night\._/);
   });
 
