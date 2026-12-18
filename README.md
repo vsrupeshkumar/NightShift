@@ -257,12 +257,18 @@ Then:
 
 ```bash
 npm ci
-cp .env.example .env                                     # fill in SONAR_TOKEN and GITHUB_TOKEN
-cp nightshift.config.example.json nightshift.config.json # point it at your repository and project
+node src/cli.ts init --repo ../your-app                  # reads the repository and writes nightshift.config.json and .env
+# fill in the keys init lists in .env (each comes with the page to get it)
 npm run doctor                                           # checks tools, tokens and access, and names what is missing
 npm run plan                                             # dry run: what the crew would take tonight, and why it would leave the rest
 npm start -- --until 06:30                               # or --until +6h
 ```
+
+`init` works out the GitHub repository and base branch from the git remote, the SonarQube project from
+`sonar-project.properties` (or SonarQube Cloud's `owner_name` import naming), and the setup and test commands from the
+lockfile or build file. It writes only what it found and never overwrites an existing file without `--force`. The same
+detection runs every time the config is loaded, so a value you leave out of `nightshift.config.json` still follows the
+repository; set `NIGHTSHIFT_DETECT=0` to turn that off. The config file and the environment always win over detection.
 
 `start` runs a supervisor that keeps the crew alive until morning. `night-shift status` shows the current night, and
 `night-shift serve` opens the [control room](#watch-the-night-the-control-room) to follow it in a browser.

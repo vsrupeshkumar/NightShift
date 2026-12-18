@@ -177,9 +177,9 @@ room's answers, which carry no CORS headers, and it cannot get the token.
 
 Every answer carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`,
 `Cache-Control: no-store`, and same-origin opener and resource policies. The page's Content Security Policy is
-`default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:`, with `base-uri`,
+`default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'`, with `base-uri`,
 `form-action` and `frame-ancestors` set to `'none'`; it has no inline script or style, and the browser test fails on
-any violation. The morning report keeps its inline styles and is served with no script allowed. A receipt's route
+any violation. The morning report keeps its inline styles and inline fonts (`font-src data:`) and is served with no script allowed. The page's three typefaces (EB Garamond, Figtree, Geist Mono, under the SIL Open Font License, in `src/control-room/fonts/`) come from `/fonts/<name>.woff2`, which needs no key, so the locked page has them too; nothing is fetched from the internet. A receipt's route
 admits one file name, with no slash and no leading dot, from the night's receipts folder. The night log is served from
 its last 512 KB.
 
@@ -191,7 +191,9 @@ crew starts, and keeps it open after the night until Ctrl+C.
 | File | Role |
 |---|---|
 | `cli.ts` | Commands, flags, exit codes; loads `.env` when run as a program |
-| `config.ts` | Defaults, the config file, environment overrides, validation, secrets, Vortex variables |
+| `config.ts` | Defaults, detected values, the config file, environment overrides, validation, secrets, Vortex variables |
+| `detect.ts` | Reads the target repository: GitHub name and base branch from git, the SonarQube project, setup and test commands from the lockfile or build file |
+| `init.ts` | `night-shift init`: writes `nightshift.config.json` and a `.env` of empty keys from what `detect.ts` found, and lists the keys and the pages to get them |
 | `supervisor.ts` | The crew's parent: restarts, drills, crash-loop limit |
 | `night.ts` | The night's phases, the work loop, repairs, the patrol |
 | `workflow.ts` | The eight-step Omega workflow, saved step results, the Scribe's cached answers |

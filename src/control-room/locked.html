@@ -3,15 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
 <title>Night Shift · control room</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/app.css">
 </head>
-<body>
+<body class="locked-page">
+<p class="announce">Night Shift runs on this machine. Only this machine can open its control room.</p>
+<header class="topbar">
+  <span class="brand"><i class="mark" aria-hidden="true"></i>Night Shift</span>
+  <span class="crew-pill">Omega + Tirion + SonarQube</span>
+</header>
 <main class="locked">
-  <h1>Night Shift <span class="dim">control room</span></h1>
+  <h1 class="display">This page opens <em>from your terminal.</em></h1>
   <p>Open the link that <code>night-shift serve</code> printed in your terminal. It carries the key to this page, and only this machine can reach it.</p>
   <p class="meta">Lost the link? Stop the control room with Ctrl+C and start it again: each start makes a new key.</p>
 </main>
+<footer class="footer">
+  <p class="wordmark" aria-hidden="true">Night Shift</p>
+</footer>
 </body>
 </html>

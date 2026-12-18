@@ -46,7 +46,8 @@ after(async () => {
 
 test("a person opens the link, leaves a Night Order, and watches the night through to the morning report", async () => {
   if (shots) mkdirSync(shots, { recursive: true });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: shots ? 2 : 1 });
+  // Reduced motion: no smooth scrolling caught half-way in a screenshot.
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: shots ? 2 : 1, reducedMotion: "reduce" });
   const problems: string[] = [];
   page.on("pageerror", (error: Error) => problems.push(`script error: ${error.message}`));
   // Whatever the Content-Security-Policy blocks becomes a script error, and so a problem. The page's CSP allows no eval,
@@ -103,8 +104,8 @@ test("a person opens the link, leaves a Night Order, and watches the night throu
   assert.equal(rows.filter((r) => /ready for review/.test(r)).length, 4);
   assert.match(rows[4] ?? "", /^S2486 in src\/settings\.js:9 .*rejected by Inspector/);
   const kpis: string[] = await page.$$eval(".kpi", (cards: any[]) => cards.map((c) => c.innerText.replace(/\s+/g, " ")));
-  assert.ok(kpis.includes("READY FOR REVIEW 4 of 5 items taken on"), kpis.join(" / "));
-  assert.ok(kpis.includes("CREW off shift no restarts"), kpis.join(" / "));
+  assert.ok(kpis.includes("Ready for review 4 of 5 items taken on"), kpis.join(" / "));
+  assert.ok(kpis.includes("Crew off shift no restarts"), kpis.join(" / "));
   assert.match(await page.textContent("#orders li .state"), /^shipped \(night \S+, branch night-shift\/\S+\/order-1\)/);
   assert.equal(await page.$$eval("#orders button", (b: unknown[]) => b.length), 0, "an order the crew took on cannot be taken back");
 

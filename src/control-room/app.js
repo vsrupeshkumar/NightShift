@@ -101,6 +101,7 @@ function renderHeader(state) {
     ? `${state.project} · night ${night.id} · on shift ${clock(night.startedAt)} to ${clock(night.endAt)}`
     : `${state.project} · no night on record yet. Start one with night-shift start, or watch one with night-shift demo --serve.`;
   byId("simulated").hidden = !night?.simulated;
+  byId("on-this-machine").hidden = Boolean(night?.simulated);
   const at = night ? PHASES.indexOf(night.phase) : -1;
   for (const step of byId("phases").children) {
     const index = PHASES.indexOf(step.dataset.phase);
@@ -108,7 +109,8 @@ function renderHeader(state) {
     if (index < at) mark = "past";
     else if (index === at) mark = "now";
     step.className = mark;
-    step.toggleAttribute("aria-current", mark === "now");
+    if (mark === "now") step.setAttribute("aria-current", "step");
+    else step.removeAttribute("aria-current");
   }
 }
 
@@ -118,8 +120,10 @@ function renderKpis(state) {
   const ordersKpi = kpi("Orders waiting", String(waiting), "taken first at the next night", waiting ? "warn" : "");
   if (!night) {
     byId("kpis").replaceChildren(kpi("Night", "none yet", "night-shift start begins one"), ordersKpi);
+    byId("kpis").classList.add("two");
     return;
   }
+  byId("kpis").classList.remove("two");
   const items = night.items;
   const ready = count(items, READY);
   const held = count(items, WAITING);
@@ -156,12 +160,15 @@ function branchCell(pr) {
   return td;
 }
 
+/** The status words without their leading emoji: the pill's square already carries the tone. */
+const plainStatus = (text) => String(text ?? "").replace(/^[^\p{L}\p{N}]+/u, "");
+
 function itemRow(item) {
   const what = el("td");
   what.append(el("span", "", item.label));
   if (item.note) what.append(el("small", "", item.note));
   const status = el("td");
-  status.append(el("span", `pill ${tone(item.status)}`, item.statusText));
+  status.append(el("span", `pill ${tone(item.status)}`, plainStatus(item.statusText)));
   const where = item.pr?.url ? linkCell(item.pr.url, item.pr.label, "") : branchCell(item.pr);
   const receipt = linkCell(item.receipt && `/receipts/${encodeURIComponent(item.receipt)}`, "receipt", "—");
   const row = el("tr");
@@ -273,6 +280,7 @@ function renderLinks(night) {
   if (night?.report) links.push(link("/report", "Morning report"));
   if (night) links.push(link("/log", "The whole night log"));
   byId("links").replaceChildren(...links);
+  byId("nav-report").hidden = !night?.report;
 }
 
 function render(state) {
@@ -355,6 +363,39 @@ async function leaveOrder(event) {
   }
 }
 
+/** The menu marks the part of the page in view, or the top of the page when none of its parts is. */
+/** The bar casts its hard shadow once the page moves under it. */
+function followScroll() {
+  const bar = document.querySelector(".topbar");
+  const update = () => bar.classList.toggle("scrolled", window.scrollY > 8);
+  window.addEventListener("scroll", update, { passive: true });
+  update();
+}
+
+function followSections() {
+  const links = [...byId("nav").querySelectorAll('a[href^="#"]')];
+  const inView = new Map();
+  const mark = () => {
+    const current = links.find((a) => inView.get(a.hash.slice(1))) ?? links[0];
+    for (const a of links) {
+      a.classList.toggle("active", a === current);
+      if (a === current) a.setAttribute("aria-current", "location");
+      else a.removeAttribute("aria-current");
+    }
+  };
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) inView.set(entry.target.id, entry.isIntersecting);
+      mark();
+    },
+    { rootMargin: "-110px 0px -55% 0px" },
+  );
+  for (const a of links) {
+    const section = byId(a.hash.slice(1));
+    if (section) observer.observe(section);
+  }
+}
+
 byId("order-form").addEventListener("submit", leaveOrder);
 byId("order-text").addEventListener("input", updateCount);
 document.addEventListener("visibilitychange", () => {
@@ -363,5 +404,7 @@ document.addEventListener("visibilitychange", () => {
 setInterval(() => {
   if (!document.hidden) refresh();
 }, POLL_MS);
+followSections();
+followScroll();
 loadFiles();
 refresh();

@@ -3,6 +3,12 @@ import { deliveryTargets } from "./deliver.ts";
 import { git, revParse } from "./git.ts";
 import { SonarClient } from "./sonar.ts";
 import { execArgv, trimTrailingSlashes } from "./util.ts";
+import { KEYS } from "./init.ts";
+
+/** The page that issues a key, from init's list. */
+function keyPage(name: string): string {
+  return KEYS.find((k) => k.name === name)?.where ?? "its provider";
+}
 
 export type CheckLevel = "ok" | "warn" | "fail";
 
@@ -92,14 +98,14 @@ export async function doctor(config: NightShiftConfig, secrets: Secrets, env: No
   }
 
   const missingSonarToken = config.simulated ? "warn" : "fail";
-  add(secrets.sonarToken ? "ok" : missingSonarToken, "SONAR_TOKEN", secrets.sonarToken ? "set (value not shown)" : "not set");
+  add(secrets.sonarToken ? "ok" : missingSonarToken, "SONAR_TOKEN", secrets.sonarToken ? "set (value not shown)" : `not set; get one at ${keyPage("SONAR_TOKEN")}`);
   const sonar = new SonarClient({ url: config.sonar.url, projectKey: config.sonar.projectKey, organization: config.sonar.organization, token: secrets.sonarToken, retries: 0 });
   const access = await sonar.checkAccess();
   add(access.ok ? "ok" : "fail", "SonarQube project", access.detail);
 
   if (config.publish.mode === "github") {
     add(config.repo.github ? "ok" : "fail", "repo.github", config.repo.github ?? "not set");
-    add(secrets.githubToken ? "ok" : "fail", "GITHUB_TOKEN", secrets.githubToken ? "set (value not shown)" : "not set; the Courier cannot open pull requests");
+    add(secrets.githubToken ? "ok" : "fail", "GITHUB_TOKEN", secrets.githubToken ? "set (value not shown)" : `not set; the Courier cannot open pull requests. Get one at ${keyPage("GITHUB_TOKEN")}`);
     if (config.repo.github && secrets.githubToken) {
       try {
         const response = await fetch(`${trimTrailingSlashes(config.repo.githubApiUrl)}/repos/${config.repo.github}`, {

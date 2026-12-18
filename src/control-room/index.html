@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
 <meta name="night-shift-token" content="__TOKEN__">
 <title>Night Shift · control room</title>
 <link rel="icon" href="data:,">
@@ -10,15 +11,25 @@
 <script src="/app.js" defer></script>
 </head>
 <body>
+<p class="announce"><span id="on-this-machine">Night Shift runs on this machine. This page reads the crew's own files and needs no network.</span><span id="simulated" hidden>Simulated night: a SonarQube simulator and a scripted Tirion stand-in, on a throwaway copy of the example project.</span></p>
+<header class="topbar">
+  <a class="brand" href="#tonight"><i class="mark" aria-hidden="true"></i>Night Shift</a>
+  <span class="crew-pill">Omega + Tirion + SonarQube</span>
+  <nav class="nav" id="nav" aria-label="This page">
+    <a href="#tonight" class="active" aria-current="location">Tonight</a>
+    <a href="#work">Work</a>
+    <a href="#orders-panel">Orders</a>
+    <a href="#log-panel">Log</a>
+    <a href="/report" id="nav-report" target="_blank" rel="noopener noreferrer" hidden>Report</a>
+  </nav>
+  <p class="live" id="live" role="status"><i></i><span id="live-text">connecting</span></p>
+  <button class="help" type="button" popovertarget="help" aria-label="How to read this page" title="How to read this page">?</button>
+</header>
 <main>
-  <header class="top">
-    <div>
-      <h1>Night Shift <span class="dim">control room</span></h1>
-      <p class="meta" id="subtitle">Reading the night…</p>
-    </div>
-    <p class="live" id="live" role="status"><i></i><span id="live-text">connecting</span></p>
-  </header>
-  <p class="sim" id="simulated" hidden>Simulated night: a SonarQube simulator and a scripted Tirion stand-in, on a throwaway copy of the example project.</p>
+  <section class="page-h" id="tonight" aria-labelledby="headline">
+    <h1 class="display" id="headline">Tonight's shift, <em>as it happens.</em></h1>
+    <p class="lede" id="subtitle">Reading the night…</p>
+  </section>
   <ol class="phases" id="phases" aria-label="The night's phases">
     <li data-phase="planning"><b>Planning</b><span>The Dispatcher picks the work</span></li>
     <li data-phase="working"><b>Working</b><span>Tirion fixes, the Inspector checks</span></li>
@@ -28,7 +39,7 @@
   </ol>
   <section class="kpis" id="kpis" aria-label="The night at a glance"></section>
   <div class="columns">
-    <section class="panel" aria-labelledby="work-title">
+    <section class="panel" id="work" aria-labelledby="work-title">
       <h2 id="work-title">Tonight's work</h2>
       <p class="meta" id="plan"></p>
       <div class="table">
@@ -40,7 +51,7 @@
       <p class="empty" id="no-items">The crew has not taken anything on yet.</p>
       <details id="skipped-box" hidden><summary id="skipped-title">Left for people</summary><ul id="skipped"></ul></details>
     </section>
-    <section class="panel" aria-labelledby="orders-title">
+    <section class="panel" id="orders-panel" aria-labelledby="orders-title">
       <h2 id="orders-title">Night Orders</h2>
       <p class="meta">A task in plain words for one file. The crew takes it first at the next night, checks it like any fix, and opens a draft PR for you.</p>
       <form id="order-form">
@@ -51,19 +62,32 @@
           <div class="narrow"><label for="order-line">Line</label><input id="order-line" type="number" min="1" step="1" inputmode="numeric" placeholder="any"></div>
         </div>
         <datalist id="files"></datalist>
-        <div class="row end"><span class="count" id="order-count">0 / 500</span><button type="submit" id="order-submit">Leave the order</button></div>
+        <div class="row end"><span class="count" id="order-count">0 / 500</span><button class="primary" type="submit" id="order-submit">Leave the order</button></div>
         <p class="msg" id="order-msg" role="status" aria-live="polite"></p>
       </form>
       <ul class="orders" id="orders"></ul>
     </section>
   </div>
-  <section class="panel" aria-labelledby="log-title">
-    <h2 id="log-title">Night log <span class="dim" id="log-note"></span></h2>
+  <section class="panel" id="log-panel" aria-labelledby="log-title">
+    <h2 id="log-title">Night log <span class="note" id="log-note"></span></h2>
     <ol class="log" id="log"></ol>
     <p class="links" id="links"></p>
   </section>
-  <footer>Served by <code>night-shift serve</code> on 127.0.0.1 alone. It needs no network: every line on this page comes from the crew's files on this machine, and it keeps up while the crew is killed and restarted.</footer>
 </main>
-<noscript><p class="sim">The control room needs JavaScript to follow the night. The morning report at <a href="/report">/report</a> needs none.</p></noscript>
+<footer class="footer">
+  <ul class="built-on" aria-label="Built on">
+    <li class="label" aria-hidden="true">Built on</li><li>Omega</li><li>Tirion</li><li>SonarQube</li><li>SonarJS</li><li>git</li><li>GitHub</li><li>Node.js</li>
+  </ul>
+  <p class="footer-line">Served by <code>night-shift serve</code> on 127.0.0.1 alone. Every line on this page comes from the crew's files on this machine, and the page keeps up while the crew is killed and restarted.</p>
+  <p class="wordmark" aria-hidden="true">Night Shift</p>
+</footer>
+<section class="popover" id="help" popover aria-labelledby="help-title">
+  <h2 id="help-title">How to read this page</h2>
+  <p><b>The phases</b> show where the crew is in the night. The Dispatcher plans, Tirion fixes and the Inspector checks each fix, the Watchman follows the pull requests, and the Scribe writes the morning report.</p>
+  <p><b>Tonight's work</b> lists each issue the crew took on: its status, how many tries it took, its branch or pull request, and a receipt of what changed and how it was checked.</p>
+  <p><b>Night Orders</b> give the crew a task in plain words for one file. It takes the order first at the next night and opens a draft pull request. You can take an order back until the crew starts on it.</p>
+  <p><b>Commands:</b> <code>night-shift start</code> works a night, <code>night-shift demo --serve</code> shows one without any keys, and <code>night-shift sync</code> sends what the crew held while the line was down.</p>
+</section>
+<noscript><p class="noscript">The control room needs JavaScript to follow the night. The morning report at <a href="/report">/report</a> needs none.</p></noscript>
 </body>
 </html>

@@ -35,6 +35,8 @@ Omega runs the crew, Tirion makes each fix, SonarQube's quality gate decides, an
 Usage: night-shift <command> [options]
 
 Commands
+  init       Set Night Shift up for a repository: read its GitHub name, branch, SonarQube project and test
+             command, write nightshift.config.json and a .env of keys, and list what is left to do by hand.
   start      Start tonight's shift. A supervisor restarts the crew if it dies, and resumes where it stopped.
   status     Show the current night: phase, items, crew processes, drills and the last log lines.
   order      Leave the crew a Night Order: a task in plain words for one file, done first at the next night and
@@ -51,6 +53,8 @@ Commands
              Night Orders. It needs no network, and only this machine can reach it.
 
 Options
+  --repo <path>     The repository to set up (init; default: this folder)
+  --force           Replace nightshift.config.json and .env if they are there (init)
   --config <file>   Config file (default: nightshift.config.json, or $NIGHTSHIFT_CONFIG)
   --until <time>    When the night ends: 06:30, or +6h30m from now (start)
   --drill           Pull the plug on the crew at random times and bring it back (start)
@@ -89,6 +93,8 @@ type Values = {
   cancel?: string;
   serve?: boolean;
   port?: string;
+  repo?: string;
+  force?: boolean;
   help?: boolean;
 };
 
@@ -113,6 +119,8 @@ function parse(argv: readonly string[]): { command: string | undefined; values: 
       cancel: { type: "string" },
       serve: { type: "boolean" },
       port: { type: "string" },
+      repo: { type: "string" },
+      force: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -356,6 +364,16 @@ async function ordersCommand(values: Values): Promise<number> {
   return 0;
 }
 
+async function initCommand(values: Values): Promise<number> {
+  const { init, initText } = await import("./init.ts");
+  try {
+    console.log(initText(init({ cwd: process.cwd(), repo: values.repo, force: Boolean(values.force), env: process.env })));
+  } catch (error) {
+    throw new UsageError((error as Error).message);
+  }
+  return 0;
+}
+
 async function doctorCommand(values: Values): Promise<number> {
   const { config, secrets, source } = load(values);
   const { doctor } = await import("./doctor.ts");
@@ -424,6 +442,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     return EXIT_USAGE;
   }
   const commands: Record<string, (values: Values) => Promise<number>> = {
+    init: initCommand,
     start,
     status,
     plan: planCommand,

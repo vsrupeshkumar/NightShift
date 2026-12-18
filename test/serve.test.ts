@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { statSync } from "node:fs";
 import { request } from "node:http";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { after, before, describe, mock, test } from "node:test";
 import { main } from "../src/cli.ts";
 import { DEMO_ORDER, prepareDemo, type PreparedDemo } from "../src/demo/demo.ts";
+import { FONT_DIR } from "../src/fonts.ts";
 import { readOrders } from "../src/orders.ts";
 import { MAX_BODY, startControlRoom, type ControlRoom, type ControlRoomState } from "../src/serve.ts";
 import { tempDir } from "./helpers.ts";
@@ -101,7 +103,7 @@ describe("the control room", () => {
     assert.equal(open.headers["content-type"], "text/html; charset=utf-8");
     const csp = String(open.headers["content-security-policy"]);
     assert.match(csp, /default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'/);
-    assert.match(csp, /frame-ancestors 'none'/);
+    assert.match(csp, /font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'/);
     assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/);
     const token = /<meta name="night-shift-token" content="([\w-]+)">/.exec(open.body)?.[1];
     assert.ok(token && token !== key, "the page carries its own token, not the key");
@@ -125,7 +127,16 @@ describe("the control room", () => {
     assert.match(js.body, /textContent/);
     const css = await call(room.port, "/app.css", { headers: { Host: `127.0.0.1:${room.port}` } });
     assert.equal(css.headers["content-type"], "text/css; charset=utf-8");
-    assert.match(css.body, /^:root\{color-scheme:light dark;--bg:#0f1428/, "the morning report's palette comes first");
+    assert.match(css.body, /^:root\{color-scheme:light;--cream:#ece5d6/, "the morning report's palette comes first");
+    assert.match(css.body, /@font-face\{font-family:"EB Garamond";font-style:normal;[^}]*src:url\(\/fonts\/eb-garamond\.woff2\) format\("woff2"\)\}/);
+    // The fonts load without the key, like the stylesheet, so the locked page has them too: they hold nothing of the night.
+    const font = await call(room.port, "/fonts/eb-garamond.woff2", { headers: { Host: `127.0.0.1:${room.port}` } });
+    assert.equal(font.status, 200);
+    assert.equal(font.headers["content-type"], "font/woff2");
+    assert.equal(font.headers["content-length"], String(statSync(join(FONT_DIR, "eb-garamond.woff2")).size));
+    assert.equal(font.headers["cache-control"], "max-age=86400");
+    assert.equal((await call(room.port, "/fonts/nope.woff2", { headers: signedIn })).status, 404);
+    assert.equal((await call(room.port, "/fonts/..%2Fapp.js", { headers: signedIn })).status, 404);
     assert.equal((await call(room.port, "/nope", { headers: signedIn })).status, 404);
     const put = await call(room.port, "/api/state", { method: "PUT", headers: signedIn });
     assert.equal(put.status, 405);
@@ -253,8 +264,9 @@ describe("the control room", () => {
     const report = await call(room.port, "/report", { headers: signedIn });
     assert.equal(report.status, 200);
     assert.equal(report.headers["content-type"], "text/html; charset=utf-8");
-    assert.match(String(report.headers["content-security-policy"]), /^default-src 'none'; style-src 'unsafe-inline';/);
+    assert.match(String(report.headers["content-security-policy"]), /^default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;/);
     assert.match(report.body, /<html/);
+    assert.match(report.body, /@font-face\{font-family:"EB Garamond";[^}]*src:url\(data:font\/woff2;base64,/, "the report carries its fonts");
     const receipt = await call(room.port, `/receipts/${encodeURIComponent(first.receipt ?? "none")}`, { headers: signedIn });
     assert.equal(receipt.status, 200);
     assert.equal(receipt.headers["content-type"], "text/plain; charset=utf-8");
