@@ -1,4 +1,4 @@
-# Night Shift: task plan (updated 2026-12-17)
+# Night Shift: task plan (updated 2026-12-18)
 
 Repository `vsrupeshkumar/NightShift` (private). It holds the full history: the original account that hosted
 `victrvondoom/Night-Shift` was suspended, so the work moved here. Branch `vsrupeshkumar/quirky-knuth-i8ur7q`, draft PR
@@ -23,19 +23,25 @@ vsrupeshkumar/NightShift#2.
   - `night-shift sync` for a night that ended with the line down: release, gate, one patrol, fresh report, re-delivery
     of the channels that had failed.
   - `npm run demo:cable`: the simulator's line is cut mid-night and restored; same outcomes as a night with the line up.
-- Tests: 140 `node:test` tests in 38 suites, about 95% line coverage, including the automated pull-the-plug test, a
+- Night Orders: `night-shift order "…" --file <path> [--line <n>]`, `night-shift orders`, `night-shift order --cancel <n>`.
+  An append-only ledger in `.nightshift/orders.jsonl`; orders are planned first, carried out by Tirion with the person's
+  words in the brief, and checked like any fix; the trust ledger ignores them; unfinished orders return to waiting; a
+  night with orders goes ahead when SonarQube refuses to list issues. The demo leaves one order and ships it first.
+- Tests: 162 `node:test` tests in 43 suites, about 96% line coverage, including the automated pull-the-plug test, a
   GitHub-mode night against a fake GitHub API and a bare remote, a night whose line never comes back followed by
-  `night-shift sync`, and the cut-the-cable demo.
+  `night-shift sync`, the cut-the-cable demo, the orders ledger and planner, the order commands, and a night on
+  orders alone.
 - CI with SonarQube Cloud (`sonar.qualitygate.wait=true`), Dependabot, `sonar-project.properties`.
-- Pre-flight with SonarSource's rules over `src/`: 0 bugs, 0 vulnerabilities, 0 security hotspots; 62 code smells
-  (42 S4624, 20 S3776). Duplication 0.26%.
+- Pre-flight with SonarSource's rules over `src/`: 0 bugs, 0 vulnerabilities, 0 security hotspots; 58 code smells
+  (39 S4624, 19 S3776). Duplication 0%.
 - Docs: README, `.env.example`, `nightshift.config.example.json`, `docs/architecture.md`, `docs/demo-script.md`,
   `docs/judging-map.md`, `runs/README.md`, `SECURITY.md`.
 
-## Next in this session
+## Next
 
-1. Night Orders: plain-language tasks for the crew (`night-shift order "…"`), planned first, checked like any fix.
-2. A control room: `night-shift serve` on 127.0.0.1 with the night's state, orders and the report, no external assets.
+1. A control room: `night-shift serve` on 127.0.0.1 with the night's state, the orders (and a form to leave one) and
+   the report, no external assets. Then a HawkScan pass, which needs `HAWK_API_KEY`.
+2. `night-shift plan` still asks SonarQube directly; it could fall back to the snapshot and the analyzer as a night does.
 
 ## Needs the owner (cannot be done from this container)
 

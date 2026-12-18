@@ -4,7 +4,7 @@ import type { NightShiftConfig } from "./config.ts";
 import { safeName } from "./git.ts";
 import type { TestRun } from "./inspector.ts";
 import type { GateCondition, GateState, SonarIssue } from "./sonar.ts";
-import { readJson, readJsonLines, writeJsonAtomic } from "./util.ts";
+import { isAlive, readJson, readJsonLines, writeJsonAtomic } from "./util.ts";
 
 export type Phase = "planning" | "working" | "patrol" | "reporting" | "done";
 
@@ -139,9 +139,11 @@ export interface NightState {
   base: { readonly ref: string; readonly sha: string; readonly tests: TestRun } | null;
   plan: {
     readonly considered: number;
+    /** Night Orders considered. Absent in nights recorded before the crew took orders. */
+    readonly orders?: number;
     readonly budget: { total: number; used: number };
     readonly skipped: readonly SkippedRecord[];
-    /** Where the issues came from: SonarQube, its last snapshot on this machine, or SonarSource's analyzer here. */
+    /** Where the issues came from: SonarQube, its last snapshot on this machine, SonarSource's analyzer here, or nowhere (orders only). */
     readonly source?: IssueSource;
     readonly sourceNote?: string;
   } | null;
@@ -217,15 +219,6 @@ export function setCurrentNight(config: Pick<NightShiftConfig, "stateDir">, id: 
   writeFileSync(`${file}.tmp`, `${id}\n`);
   renameSync(`${file}.tmp`, file);
 }
-
-const isAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
 
 export type LockResult = { readonly ok: true; readonly tookOverFrom: number | null; release(): void } | { readonly ok: false; readonly heldBy: number };
 

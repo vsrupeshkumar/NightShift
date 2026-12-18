@@ -3,6 +3,7 @@ import { pushCommit } from "./git.ts";
 import type { GitHubClient } from "./github.ts";
 import { isNetworkError, type Lineman } from "./lineman.ts";
 import type { NightLog } from "./log.ts";
+import { issueRow } from "./receipt.ts";
 import type { AnalysisTarget, GateResult, SonarApi } from "./sonar.ts";
 import type { AttemptOutcome, FoundIssue, NightItem, NightState, PrRef } from "./state.ts";
 import type { TrustLedger } from "./trust.ts";
@@ -30,7 +31,7 @@ function heldBody(item: NightItem, outcome: AttemptOutcome, night: string): stri
     "",
     "| Check | Result |",
     "|---|---|",
-    `| SonarQube issue | \`${item.issue.rule}\` at \`${spot(item.issue)}\` |`,
+    issueRow(item.issue, null),
     `| Tests before | ${outcome.tests.before} |`,
     `| Tests after | ${outcome.tests.after} |`,
     `| Held | the line was down when the fix was ready; published ${new Date().toISOString()} |`,

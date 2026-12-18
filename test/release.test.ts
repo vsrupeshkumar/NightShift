@@ -338,6 +338,7 @@ describe("a night the line went down for good, then night-shift sync", () => {
     const env = crewEnv(demo.env);
     // The configured client retries a failed call three times over 7 s; this one finds the line down at once.
     const sonar = new SonarClient({ url: demo.simulator.url, projectKey: "patient", organization: null, token: null, retries: 0, timeoutMs: 5_000 });
+    // The first fix to be recorded is the demo's Night Order, which the Dispatcher plans ahead of every issue.
     let recorded = 0;
     const hooks: CrewHooks = {
       at: (point, step) => {
@@ -361,7 +362,8 @@ describe("a night the line went down for good, then night-shift sync", () => {
     assert.equal(night.phase, "done");
     const outcome = Object.fromEntries(night.items.map((i) => [i.issue.rule.split(":").pop(), [i.status, i.attempts.length]]));
     assert.deepEqual(outcome, {
-      S1481: ["shipped", 1],
+      order: ["shipped", 1],
+      S1481: ["held", 1],
       S1126: ["held", 1],
       S3358: ["held", 1],
       // The Inspector's checks need no network: the rejection is the same as on any night.
@@ -377,14 +379,15 @@ describe("a night the line went down for good, then night-shift sync", () => {
   test("the morning report says what is held and how to send it", () => {
     assert.match(reportBefore, /### The line/);
     assert.match(reportBefore, /is fixed and committed[^\n]*but the line was down\. Run `night-shift sync` once it is back/);
-    assert.match(reportBefore, /Run `night-shift sync` when the network is back: 2 fixes wait on this machine to go out\./);
+    assert.match(reportBefore, /Run `night-shift sync` when the network is back: 3 fixes wait on this machine to go out\./);
   });
 
   test("sync sends out what was held, waits for SonarQube's verdict, and rebuilds the report", () => {
     assert.equal(synced.exitCode, 0, synced.message);
     const outcome = Object.fromEntries(morning.items.map((i) => [i.issue.rule.split(":").pop(), i.status]));
     // S3358's first attempt brings in a `var`: during the night the crew would repair it; the morning after, a person does.
-    assert.deepEqual(outcome, { S1481: "shipped", S1126: "shipped", S3358: "gate-failed", S2486: "rejected" });
+    assert.deepEqual(outcome, { order: "shipped", S1481: "shipped", S1126: "shipped", S3358: "gate-failed", S2486: "rejected" });
+    assert.match(synced.message, /S1481 in src\/cart\.js:2: held → shipped/);
     assert.match(synced.message, /S1126 in src\/discounts\.js:2: held → shipped/);
     assert.match(synced.message, /S3358 in src\/shipping\.js:2: held → gate-failed/);
     assert.ok(morning.outages?.every((o) => o.to !== null), "the outage is closed once sync got through");

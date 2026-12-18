@@ -56,3 +56,18 @@
 - SonarSource's S3800 flagged a function that returned `false` or an object; S5852 flagged `/\/+$/` on probe URLs
   (replaced by `trimTrailingSlashes`). Six nested ternaries (S3358) went, and the functions this round pushed over the
   complexity limit (S3776) were split up: 28 at the first scan, 20 now, the same 20 that predate this round.
+
+## Night Orders (2026-12-18)
+
+- The first demo run with an order sent Tirion `--prompt "Fix the one SonarQube issue described below…"` for it: the
+  fixed instruction did not fit a person's task. Orders now get their own instruction (`ORDER_INSTRUCTION`).
+- With no line given, the brief marked line 1 with `>` as if the order were about it; it now shows the top of the file
+  unmarked.
+- Every receipt said "limits: … no tests" even when the task was in a test file, where the scope guard allows edits to
+  that file (true for SonarQube issues in tests as well as orders). The receipt now names the one test file allowed.
+- Putting the demo's order first moved every demo-based count in the tests (one more shipped item, 48 step executions,
+  six receipts) and moved the cable cut to after the order; the assertions now expect the order.
+- When Tirion has no model, the first item ends in `error`. For an order that would have stranded it as "planned" for a
+  night that never did it; errored orders now return to waiting like unstarted ones.
+- SonarSource's rules on `src/`: 58 code smells (39 S4624, 19 S3776) against 62 before this round; this round added
+  none. jscpd: the two old clones (`isAlive` in two files, a night-loading block in two commands) are gone.

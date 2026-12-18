@@ -10,10 +10,11 @@ import { makeRedactor, NightLog } from "./log.ts";
 import { scribeModel } from "./model.ts";
 import { parkingHooks, type ParkSpec } from "./park.ts";
 import { ResilientSonar } from "./offline.ts";
+import { isOrder, orderBranch, orderIssue, ordersForNight, returnUnfinished, settleOrders } from "./orders.ts";
 import { plan as makePlan } from "./planner.ts";
 import { releaseHeld, type ReleaseDeps } from "./release.ts";
 import { writeReport } from "./report.ts";
-import { SonarClient, type SonarApi } from "./sonar.ts";
+import { SonarClient, type SonarApi, type SonarIssue } from "./sonar.ts";
 import {
   acquireLock,
   currentNightId,
@@ -29,7 +30,7 @@ import {
   type NightState,
 } from "./state.ts";
 import { TrustLedger } from "./trust.ts";
-import { errorMessage, formatDuration, localDate, localStamp, resolveEnd, sleep, spot, trimTrailingSlashes } from "./util.ts";
+import { errorMessage, formatDuration, localDate, localStamp, plural, resolveEnd, sleep, spot, trimTrailingSlashes } from "./util.ts";
 import { label, runAttempt, type Crew, type CrewHooks, type Job } from "./workflow.ts";
 
 export const EXIT_OK = 0;
@@ -273,6 +274,8 @@ async function shift(options: NightOptions, tookOverFrom: number | null, round: 
       save();
     }
     if (night.phase === "reporting") {
+      const returned = returnUnfinished(config.stateDir, night.id, night.items);
+      if (returned) log.line("Dispatcher", `${plural(returned, "Night Order")} the crew did not carry out ${returned === 1 ? "waits" : "wait"} for the next night.`, "orders-returned");
       log.line("Watchman", "Writing the morning handover.", "reporting");
       const report = await writeReport({ night, config, paths, trust, scribe, env, deliver: night.delivered === null });
       if (report.delivered) night.delivered = report.delivered;
@@ -313,49 +316,61 @@ interface PlanDeps {
   readonly env: NodeJS.ProcessEnv;
 }
 
-async function planNight(night: NightState, deps: PlanDeps): Promise<void> {
-  const { config, sonar, trust, log, save, paths } = deps;
-  if (!night.base) {
-    const base = await resolveBase(config.repo.path, config.repo.remote, config.repo.baseBranch, deps.gitEnv);
-    if (base.offline) {
-      deps.lineman.down(base.offline);
-      night.notes.push(`The crew could not fetch ${config.repo.baseBranch}: ${base.offline}.`);
-    }
-    await prepareWorktree(config.repo.path, paths.baseWorktree, `night-shift/${night.id}/base`, base.sha);
-    if (config.checks.setup) {
-      const setup = await runCommand(paths.baseWorktree, config.checks.setup, config.checks.timeoutSeconds, deps.env);
-      if (!setup.passed) log.line("Inspector", `Setup on the base branch failed: ${setup.summary}.`, "setup-failed");
-    }
-    log.line("Inspector", `Running the tests on ${base.ref} (${base.sha.slice(0, 7)}) for a baseline.`, "baseline");
-    const tests = await runCommand(paths.baseWorktree, config.checks.test, config.checks.timeoutSeconds, deps.env);
-    night.base = { ref: base.ref, sha: base.sha, tests };
-    log.line("Inspector", `Baseline: ${tests.passed ? "green" : "RED"}, ${tests.summary} in ${formatDuration(tests.durationMs)}.`, tests.passed ? "baseline-green" : "baseline-red");
-    save();
+/** The base the night's fixes start from, checked out on its own, with a test run to compare every fix against. */
+async function takeBaseline(night: NightState, deps: PlanDeps): Promise<NonNullable<NightState["base"]>> {
+  const { config, log, save, paths } = deps;
+  if (night.base) return night.base;
+  const base = await resolveBase(config.repo.path, config.repo.remote, config.repo.baseBranch, deps.gitEnv);
+  if (base.offline) {
+    deps.lineman.down(base.offline);
+    night.notes.push(`The crew could not fetch ${config.repo.baseBranch}: ${base.offline}.`);
   }
-  if (!night.base.tests.passed) {
-    night.notes.push(`The tests fail on ${night.base.ref} (${night.base.tests.summary}). The crew fixes nothing on a red base: a green test run would prove nothing.`);
+  await prepareWorktree(config.repo.path, paths.baseWorktree, `night-shift/${night.id}/base`, base.sha);
+  if (config.checks.setup) {
+    const setup = await runCommand(paths.baseWorktree, config.checks.setup, config.checks.timeoutSeconds, deps.env);
+    if (!setup.passed) log.line("Inspector", `Setup on the base branch failed: ${setup.summary}.`, "setup-failed");
+  }
+  log.line("Inspector", `Running the tests on ${base.ref} (${base.sha.slice(0, 7)}) for a baseline.`, "baseline");
+  const tests = await runCommand(paths.baseWorktree, config.checks.test, config.checks.timeoutSeconds, deps.env);
+  night.base = { ref: base.ref, sha: base.sha, tests };
+  log.line("Inspector", `Baseline: ${tests.passed ? "green" : "RED"}, ${tests.summary} in ${formatDuration(tests.durationMs)}.`, tests.passed ? "baseline-green" : "baseline-red");
+  save();
+  return night.base;
+}
+
+async function planNight(night: NightState, deps: PlanDeps): Promise<void> {
+  const { config, sonar, trust, log } = deps;
+  const base = await takeBaseline(night, deps);
+  if (!base.tests.passed) {
+    night.notes.push(`The tests fail on ${base.ref} (${base.tests.summary}). The crew fixes nothing on a red base: a green test run would prove nothing.`);
     log.line("Dispatcher", "The base branch is red, so no fix tonight could be checked. Standing down; the report says why.", "red-base");
     night.phase = "reporting";
     return;
   }
-  const issues = await sonar.openIssues({ kind: "main" });
+  const orders = ordersForNight(config.stateDir, night.id);
+  const found = await openIssues(sonar, orders.length, log);
   const snapshot = await trust.snapshot(config.rules.benchAfter, config.rules.benchBelow);
-  const tracked = await git(config.repo.path, ["ls-tree", "-r", "--name-only", night.base.sha]);
+  const tracked = await git(config.repo.path, ["ls-tree", "-r", "--name-only", base.sha]);
   const files = new Set(tracked.stdout.split("\n"));
-  const plan = makePlan({ issues, config, trust: snapshot, fileExists: (path) => files.has(path) });
+  const plan = makePlan({ issues: found.issues, orders: orders.map(orderIssue), config, trust: snapshot, fileExists: (path) => files.has(path) });
+  // The ledger hears about the plan before the night's state does: a restart re-plans the orders this night holds.
+  const taken = settleOrders(config.stateDir, night.id, plan);
+  const picked = plan.picked.filter((p) => !isOrder(p.issue) || taken.has(p.issue.key));
+  for (const p of plan.picked.filter((x) => !picked.includes(x))) log.line("Dispatcher", `${label(p.issue)} was cancelled while the crew planned; leaving it.`, "order-cancelled");
   night.plan = {
     considered: plan.considered,
-    budget: plan.budget,
+    orders: plan.orders,
+    budget: { total: plan.budget.total, used: picked.reduce((sum, p) => sum + p.risk, 0) },
     skipped: plan.skipped.map(({ issue, code, reason }) => ({ key: issue.key, rule: issue.rule, path: issue.path, line: issue.line, severity: issue.severity, code, reason })),
-    source: sonar.source,
-    sourceNote: sonar.sourceNote,
+    source: found.source,
+    sourceNote: found.note,
   };
-  night.items = plan.picked.map(({ issue, risk, trust: mean }) => ({
+  night.items = picked.map(({ issue, risk, trust: mean }) => ({
     key: issue.key,
     issue,
     risk,
     trust: mean,
-    branch: branchName(night.id, issue.rule, issue.key),
+    branch: isOrder(issue) ? orderBranch(night.id, issue) : branchName(night.id, issue.rule, issue.key),
     status: "queued",
     attempts: [],
     pr: null,
@@ -364,17 +379,43 @@ async function planNight(night: NightState, deps: PlanDeps): Promise<void> {
     updatedAt: new Date().toISOString(),
   }));
   night.phase = "working";
-  log.line(
-    "Dispatcher",
-    `${issues.length} open issues${FROM[sonar.source]}; picked ${plan.picked.length} for ${plan.budget.used} of ${plan.budget.total} risk points, left ${plan.skipped.length} for reasons in the report.`,
-    "planned",
-    { picked: plan.picked.map((p) => p.issue.key), skipped: plan.skipped.length },
-  );
-  for (const [i, p] of plan.picked.entries()) {
-    log.line("Dispatcher", `  ${i + 1}. ${label(p.issue)} [${p.issue.severity}] risk ${p.risk}, trust ${p.trust.toFixed(2)}: ${p.issue.message}`, "plan-item");
+  log.line("Dispatcher", planLine(found, plan, night.plan.budget.used, picked.length), "planned", { picked: picked.map((p) => p.issue.key), skipped: plan.skipped.length });
+  for (const [i, p] of picked.entries()) {
+    const line = isOrder(p.issue) ? `risk ${p.risk}: ${p.issue.message}` : `[${p.issue.severity}] risk ${p.risk}, trust ${p.trust.toFixed(2)}: ${p.issue.message}`;
+    log.line("Dispatcher", `  ${i + 1}. ${label(p.issue)} ${line}`, "plan-item");
   }
   const benched = [...snapshot.values()].filter((t) => t.benched);
   for (const t of benched) log.line("Dispatcher", `  Benched rule ${t.rule}: trust ${t.mean.toFixed(2)} after ${t.judged} judged attempts.`, "benched");
+}
+
+interface FoundIssues {
+  readonly issues: SonarIssue[];
+  readonly source: IssueSource;
+  readonly note: string;
+}
+
+/**
+ * The open issues on the main branch: from SonarQube, its snapshot or SonarSource's analyzer here. When none of them
+ * can answer and a person left orders, the night goes ahead on the orders alone.
+ */
+async function openIssues(sonar: ResilientSonar, orders: number, log: NightLog): Promise<FoundIssues> {
+  try {
+    const issues = await sonar.openIssues({ kind: "main" });
+    return { issues, source: sonar.source, note: sonar.sourceNote };
+  } catch (error) {
+    if (orders === 0) throw error;
+    const note = `No SonarQube issues tonight (${errorMessage(error)}); the crew works on the night's ${plural(orders, "order")} alone.`;
+    log.line("Dispatcher", note, "issues-offline");
+    return { issues: [], source: "orders", note };
+  }
+}
+
+/** The Dispatcher's planning line. */
+function planLine(found: FoundIssues, plan: { readonly orders: number; readonly skipped: readonly unknown[]; readonly budget: { readonly total: number } }, used: number, picked: number): string {
+  const read: string[] = [];
+  if (found.source !== "orders") read.push(`${plural(found.issues.length, "open issue")}${FROM[found.source]}`);
+  if (plan.orders) read.push(plural(plan.orders, "Night Order"));
+  return `${read.join(" and ")}; picked ${picked} for ${used} of ${plan.budget.total} risk points, left ${plan.skipped.length} for reasons in the report.`;
 }
 
 /** Where the Dispatcher's issues came from, as its planning line says it. */
@@ -382,7 +423,7 @@ const FROM: Record<IssueSource, string> = {
   sonarqube: "",
   snapshot: " (from SonarQube's snapshot on this machine)",
   analyzer: " (from SonarSource's analyzer on this machine)",
-  orders: " (from the night's orders)",
+  orders: "",
 };
 
 function minutesLeft(night: NightState): number {
@@ -582,14 +623,16 @@ export async function patrolOnce(night: NightState, deps: PatrolDeps): Promise<v
         } else if (current.state === "closed") {
           item.status = "closed";
           await trust.record({ rule: item.issue.rule, verdict: "failure", issueKey: item.key, night: night.id, attempt: item.attempts.at(-1)?.n ?? 1, source: "patrol", reason: "a person closed the PR without merging" });
-          changed.push(`PR #${pr.number} was closed without merging; trust in ${item.issue.rule} goes down`);
+          const trustNote = isOrder(item.issue) ? "" : `; trust in ${item.issue.rule} goes down`;
+          changed.push(`PR #${pr.number} was closed without merging${trustNote}`);
         }
       }
     } catch (error) {
       log.line("Watchman", `Patrol could not check ${label(item.issue)}: ${errorMessage(error)}`, "patrol-error");
     }
   }
-  const merged = night.items.filter((i) => i.status === "merged");
+  // A merged order is done: there is no SonarQube issue to confirm fixed on main.
+  const merged = night.items.filter((i) => i.status === "merged" && !isOrder(i.issue));
   if (merged.length) {
     try {
       const states = await sonar.issueStates(merged.map((i) => i.key));

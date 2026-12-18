@@ -7,7 +7,8 @@ import { currentNightId, effectStats, loadNight, nightPaths, readDrills, readEff
 import { supervise, type DrillPlan } from "../supervisor.ts";
 import { TrustLedger } from "../trust.ts";
 import type { LogEvent } from "../log.ts";
-import { formatDuration, plural, readJsonLines, spot } from "../util.ts";
+import { addOrder, issueLabel } from "../orders.ts";
+import { formatDuration, plural, readJsonLines } from "../util.ts";
 import { ruleKey, startSonarSimulator, type Simulator, type SimulatorOptions } from "./sonar-simulator.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -31,7 +32,15 @@ export interface DemoOptions {
   readonly fixDelayMs?: number;
   /** How long the SonarQube simulator takes to analyze a branch. */
   readonly analysisDelayMs?: number;
+  /** Leave the crew the demo's Night Order before the night starts. Default: yes. */
+  readonly order?: boolean;
 }
+
+/** The demo's Night Order, as someone on the team left it before bed. */
+export const DEMO_ORDER = {
+  text: "Add a test that summarize() counts a refund without listing it when includeRefunds is not set, so the report.js refactor has a safety net.",
+  path: "test/report.test.js",
+} as const;
 
 export interface PreparedDemo {
   readonly root: string;
@@ -108,6 +117,12 @@ export async function prepareDemo(
       reason: n === 1 ? "a person closed the PR: the split changed behaviour" : "tests failed after the refactor",
       at: `${night}T02:${10 + n}:00.000Z`,
     });
+  }
+  // Someone on the team left the crew an order before bed. The rule for report.js's complexity is benched because its
+  // refactors kept breaking behaviour; a test that pins down how refunds are reported is what that refactor needs first.
+  if (options.order ?? true) {
+    const added = addOrder(config.stateDir, DEMO_ORDER);
+    if (!added.ok) throw new Error(`The demo could not leave its Night Order: ${added.error}`);
   }
   return { root, repo, configPath, config, env, simulator: sonar };
 }
@@ -223,8 +238,7 @@ function introduce(options: DemoOptions, repo: string, say: Say): void {
 
 function sayItems(night: Night, say: Say): void {
   for (const item of night.items) {
-    const what = `${item.issue.rule.split(":").pop()} in ${spot(item.issue)}`;
-    say(`  ${item.status.padEnd(13)} ${what.padEnd(28)} ${plural(item.attempts.length, "attempt")}: ${item.note}`);
+    say(`  ${item.status.padEnd(13)} ${issueLabel(item.issue).padEnd(32)} ${plural(item.attempts.length, "attempt")}: ${item.note}`);
   }
   if (night.plan) say(`  Left for people: ${night.plan.skipped.map((s) => `${s.rule.split(":").pop()} in ${s.path} (${s.code})`).join(", ") || "nothing"}.`);
 }

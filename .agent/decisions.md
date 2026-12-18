@@ -23,3 +23,17 @@
   failure was noticed.
 - **The demo's cable cut happens outside the crew's process,** in the simulator, so the crew finds out the way it would
   on a real night: by a call that fails.
+- **Night Orders are an event-sourced, append-only ledger** (`.nightshift/orders.jsonl`: add, cancel, plan, skip,
+  return), folded on every read. Nothing is rewritten, so a kill mid-write loses at most the last line, and no lock is
+  needed: an order's number is its place among the `add` lines, and `addOrder` finds its own by a random ref.
+- **The plan reaches the orders ledger before the night's state.** A restart re-plans the orders that night already
+  holds; a cancel that lands in between wins, and the night drops that order.
+- **Orders skip the rule filters, not the guards.** A person chose the task, so rule types, severities, allow/deny lists,
+  the trust bench and issue history do not apply. Path rules, protected paths, a missing file, the per-file cap, the fix
+  limit and the risk budget do, and the scope guard, tests, SonarSource's rules and SonarQube's gate judge the change.
+- **Orders never touch the trust ledger.** It measures how well the crew handles a SonarQube rule; an order is not one.
+- **An order the night did not carry out goes back to waiting** (not started, or an error of the crew's own); a rejected
+  or failed change is a verdict, so that order stays with its night and the report hands it to a person.
+- **A night with orders survives SonarQube refusing to list issues.** If the issue list cannot be had at all, the night
+  goes ahead on the orders alone and says so; with no orders it still stops, since there would be nothing to do.
+- **Refuse a bad order when it is left,** not in the morning: a missing, protected or excluded file is a usage error.

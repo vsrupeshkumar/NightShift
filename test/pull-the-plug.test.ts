@@ -78,7 +78,7 @@ describe("pull the plug four times", () => {
       const ahead = await git(demo.repo, ["rev-list", "--count", `main..${item.branch}`], { allowFail: true });
       outcome[item.issue.rule.split(":").pop() as string] = [item.status, item.attempts.length, Number(ahead.stdout.trim() || 0)];
     }
-    assert.deepEqual(outcome, { S1481: ["shipped", 1, 1], S1126: ["shipped", 1, 1], S3358: ["shipped", 2, 2], S2486: ["rejected", 1, 0] });
+    assert.deepEqual(outcome, { order: ["shipped", 1, 1], S1481: ["shipped", 1, 1], S1126: ["shipped", 1, 1], S3358: ["shipped", 2, 2], S2486: ["rejected", 1, 0] });
   });
 
   test("the morning report tells the story of each drill", () => {

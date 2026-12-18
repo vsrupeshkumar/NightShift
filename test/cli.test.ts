@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { after, before, describe, mock, test } from "node:test";
 import { main } from "../src/cli.ts";
 import { prepareDemo, type PreparedDemo } from "../src/demo/demo.ts";
@@ -86,8 +87,9 @@ describe("commands on a demo project", () => {
   test("before any night: plan is a dry run, and status and report say there is nothing yet", async () => {
     const plan = await cli("plan", "--config", demo.configPath);
     assert.equal(plan.code, 0, plan.err);
-    assert.match(plan.out, /Dry run against main .*: 7 open issues in patient\. Nothing is changed\./);
-    assert.match(plan.out, /Tonight the crew would take 4/);
+    assert.match(plan.out, /Dry run against main .*: 7 open issues in patient and 1 Night Order waiting\. Nothing is changed\./);
+    assert.match(plan.out, /Tonight the crew would take 5/);
+    assert.match(plan.out, /Order 1 in test\/report\.test\.js/);
     assert.match(plan.out, /It would leave 3/);
     assert.match(plan.out, /Benched rules: javascript:S3776/);
     const status = await cli("status", "--config", demo.configPath);
@@ -109,6 +111,13 @@ describe("commands on a demo project", () => {
     assert.match(report.out, /^Rebuilt .*morning-report\.md and .*morning-report\.html$/m);
     const unknown = await cli("report", "--config", demo.configPath, "--night", "1999-01-01");
     assert.equal(unknown.code, 1);
+    // The demo's Night Order went first; `orders` reads how its night went, and it can no longer be taken back.
+    const orders = await cli("orders", "--config", demo.configPath);
+    assert.equal(orders.code, 0);
+    assert.match(orders.out, /^\s+1\. shipped \(night \S+, branch night-shift\/\S+\/order-1\)\s+test\/report\.test\.js$/m);
+    const cancel = await cli("order", "--cancel", "1", "--config", demo.configPath);
+    assert.equal(cancel.code, 1);
+    assert.match(cancel.err, /Order 1 was taken on by night \S+; it can no longer be cancelled\. Close its pull request instead\./);
   });
 
   test("doctor checks the setup and names what is missing", async () => {
@@ -116,5 +125,70 @@ describe("commands on a demo project", () => {
     assert.match(doctor.out, /^Config: /m);
     assert.match(doctor.out, /✓/);
     assert.ok(doctor.code === 0 || /failed; fix/.test(doctor.out));
+  });
+});
+
+describe("leaving Night Orders from the command line", () => {
+  const base = tempDir("nightshift-orders-cli-");
+  let demo: PreparedDemo;
+
+  before(async () => {
+    demo = await prepareDemo({ seed: 7, baseDir: base, order: false });
+  });
+  after(async () => {
+    await demo?.simulator.close();
+  });
+
+  test("an order is left in plain words for one file, listed, and shown in the dry run", async () => {
+    assert.match((await cli("orders", "--config", demo.configPath)).out, /No Night Orders yet\./);
+    const left = await cli("order", "Name", "the", "magic", "number", "--file", "./src/cart.js", "--line", "3", "--config", demo.configPath);
+    assert.equal(left.code, 0, left.err);
+    assert.match(left.out, /^Order 1 is in: src\/cart\.js:3: "Name the magic number"$/m);
+    assert.match(left.out, /night-shift order --cancel 1/);
+    const orders = await cli("orders", "--config", demo.configPath);
+    assert.match(orders.out, /^\s+1\. waiting for the next night\s+src\/cart\.js:3$/m);
+    assert.match(orders.out, /^\s+"Name the magic number"$/m);
+    const plan = await cli("plan", "--config", demo.configPath);
+    assert.equal(plan.code, 0, plan.err);
+    assert.match(plan.out, /7 open issues in patient and 1 Night Order waiting\. Nothing is changed\./);
+    assert.match(plan.out, /Order 1 in src\/cart\.js:3/);
+  });
+
+  test("an order the crew would have to leave is refused now, not in the morning", async () => {
+    writeFileSync(join(demo.repo, "sonar-project.properties"), "sonar.projectKey=patient\n");
+    const refusals: [string[], RegExp][] = [
+      [["Do", "it", "--file", "src/nope.js"], /src\/nope\.js is not a file in .*An order changes one file that is already there\./],
+      [["Do", "it", "--file", "vendor/legacy.js"], /vendor\/legacy\.js is outside the paths the crew may touch/],
+      [["Do", "it", "--file", "sonar-project.properties"], /sonar-project\.properties is a protected path/],
+      [["Do", "it", "--file", "/etc/passwd"], /"\/etc\/passwd" is not a path inside the repository\./],
+      [["Do", "it", "--file", "../outside.js"], /is not a path inside the repository/],
+      [["Do", "it", "--file", "src/cart.js", "--line", "0"], /--line must be a whole number from 1/],
+      [["--file", "src/cart.js"], /An order needs words/],
+      [["Do", "it"], /An order names the one file it may change/],
+      [["--cancel", "x"], /--cancel needs an order's number/],
+      [["--cancel", "1", "and", "more"], /--cancel takes only the order's number/],
+    ];
+    for (const [args, message] of refusals) {
+      const result = await cli("order", ...args, "--config", demo.configPath);
+      assert.equal(result.code, 2, `${args.join(" ")}: ${result.out}`);
+      assert.match(result.err, message, args.join(" "));
+    }
+    assert.match((await cli("orders", "--config", demo.configPath)).out, /^\s+1\. /m);
+    assert.doesNotMatch((await cli("orders", "--config", demo.configPath)).out, /^\s+2\. /m, "nothing refused reached the ledger");
+  });
+
+  test("a waiting order can be taken back once, and an unknown one is not there to take", async () => {
+    const left = await cli("order", "Add a test for an empty cart", "--file", "test/cart.test.js", "--config", demo.configPath);
+    assert.equal(left.code, 0, left.err);
+    const cancelled = await cli("order", "--cancel", "2", "--config", demo.configPath);
+    assert.equal(cancelled.code, 0, cancelled.err);
+    assert.match(cancelled.out, /^Cancelled order 2: "Add a test for an empty cart"\.$/m);
+    const again = await cli("order", "--cancel", "2", "--config", demo.configPath);
+    assert.equal(again.code, 1);
+    assert.match(again.err, /Order 2 is already cancelled\./);
+    const unknown = await cli("order", "--cancel", "9", "--config", demo.configPath);
+    assert.equal(unknown.code, 1);
+    assert.match(unknown.err, /There is no order 9\./);
+    assert.match((await cli("orders", "--config", demo.configPath)).out, /^\s+2\. cancelled\s+test\/cart\.test\.js$/m);
   });
 });

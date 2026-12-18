@@ -23,6 +23,7 @@ import { inspect, runCommand, type TestRun } from "./inspector.ts";
 import { isNetworkError, type Lineman } from "./lineman.ts";
 import type { NightLog } from "./log.ts";
 import { factsMessage, SCRIBE_INSTRUCTIONS, type PrFacts, type ScribeModel } from "./model.ts";
+import { issueLabel, isOrder, orderNumber } from "./orders.ts";
 import { renderPrBody, renderReceipt, type ReceiptInput } from "./receipt.ts";
 import type { AnalysisTarget, GateResult, SonarApi, SonarIssue } from "./sonar.ts";
 import {
@@ -36,9 +37,9 @@ import {
   type ReplaySource,
   type Verdict,
 } from "./state.ts";
-import { runTirion, type TirionStatus } from "./tirion.ts";
+import { ORDER_INSTRUCTION, runTirion, type TirionStatus } from "./tirion.ts";
 import type { TrustLedger } from "./trust.ts";
-import { errorMessage, formatDuration, plural, readJson, sleep, spot, writeJsonAtomic } from "./util.ts";
+import { errorMessage, formatDuration, matchesAny, plural, readJson, sleep, spot, writeJsonAtomic } from "./util.ts";
 
 /** The eight steps every fix goes through, in order. */
 export const WORK_STEPS = ["brief", "fix", "inspect", "explain", "commit", "publish", "gate", "record"] as const;
@@ -147,73 +148,106 @@ const ACTOR: Record<WorkStep, "Dispatcher" | "Fixer" | "Inspector" | "Scribe" | 
 };
 
 
-export const label = (issue: SonarIssue): string => `${issue.rule.split(":").pop()} in ${spot(issue)}`;
+export const label = (issue: SonarIssue): string => issueLabel(issue);
 
+/** What the brief and the receipt call an order's "rule". */
+const ORDER_INFO = { name: "Night Order", description: "" } as const;
+
+/** The code the brief shows: 12 lines either side of the issue's line, marked; with no line, the start of the file. */
 async function codeAround(crew: Crew, job: Job): Promise<string> {
   const shown = await git(crew.config.repo.path, ["show", `${job.startSha}:${job.issue.path}`], { allowFail: true });
   if (shown.code !== 0) return "(the file could not be read from the base commit)";
-  const lines = shown.stdout.split("\n");
-  const at = job.issue.line ?? 1;
-  const from = Math.max(1, at - 12);
-  const to = Math.min(lines.length, at + 12);
+  const lines = shown.stdout.replace(/\n$/, "").split("\n");
+  const at = job.issue.line;
+  const from = at ? Math.max(1, at - 12) : 1;
+  const to = Math.min(lines.length, at ? at + 12 : 40);
   const width = String(to).length;
   const out: string[] = [];
   for (let n = from; n <= to; n++) out.push(`${n === at ? ">" : " "} ${String(n).padStart(width)} | ${lines[n - 1] ?? ""}`);
+  if (to < lines.length && !at) out.push(`  … ${plural(lines.length - to, "more line")}`);
   return out.join("\n");
 }
 
-export function renderBrief(job: Job, rule: { name: string; description: string }, code: string, config: NightShiftConfig): string {
+/** What the brief says about the work itself: the SonarQube issue and its rule, or the person's order. */
+function briefHead(job: Job, rule: { name: string; description: string }, code: string): string[] {
   const { issue } = job;
-  const meta = { issueKey: issue.key, rule: issue.rule, path: issue.path, line: issue.line, attempt: job.attempt, repairOf: job.repairOf };
+  const where = `- Where: \`${issue.path}\`${issue.line ? ` line ${issue.line}` : ""}`;
+  const codeBlock = ["## Code around it", "", "```", code, "```", ""];
+  if (isOrder(issue)) {
+    return [
+      "# Carry out one Night Order",
+      "",
+      "You are the Fixer on Night Shift, a crew that works overnight while the team sleeps. A person on the team left this order before going to bed. Do exactly what it asks, with the smallest change that does it, and keep everything it does not mention working as before.",
+      "",
+      `- Order ${orderNumber(issue)}, written ${issue.createdAt}: ${issue.message}`,
+      where,
+      "",
+      ...codeBlock,
+    ];
+  }
   const lines = [
-    `<!-- nightshift-brief ${JSON.stringify(meta)} -->`,
     "# Fix one SonarQube issue",
     "",
     "You are the Fixer on Night Shift, a crew that works overnight while the team sleeps. Make the smallest change that resolves exactly this issue and keeps behaviour the same.",
     "",
     `- Issue: \`${issue.rule}\` (${issue.severity} ${issue.type}): ${issue.message}`,
-    `- Where: \`${issue.path}\`${issue.line ? ` line ${issue.line}` : ""}`,
+    where,
     `- Rule: ${rule.name}`,
     "",
-    "## Code around it",
-    "",
-    "```",
-    code,
-    "```",
-    "",
+    ...codeBlock,
   ];
   if (rule.description) lines.push("## What the rule says", "", rule.description.slice(0, 1_500), "");
-  if (job.repairOf.length > 0) {
-    // A repair after a failed gate starts from the previous attempt's commit; after the analyzer turned an attempt
-    // down, nothing of it was kept and the worktree starts from the base again.
-    const kept = job.startSha !== job.baseSha;
-    if (kept) lines.push("## SonarQube found new issues in your previous attempt", "", "Fix these as well, without undoing the original fix:", "");
-    else
-      lines.push(
-        "## Your previous attempt was not kept",
-        "",
-        "SonarSource's analyzer on this machine found these issues in it, so the worktree is back where it started. Fix the issue again without them:",
-        "",
-      );
-    for (const found of job.repairOf) lines.push(`- \`${found.rule}\` at \`${spot(found)}\`: ${found.message}`);
-    lines.push("");
-  }
+  return lines;
+}
+
+/** The issues a repair attempt must deal with, and where it starts from. */
+function briefRepair(job: Job): string[] {
+  if (job.repairOf.length === 0) return [];
+  const order = isOrder(job.issue);
+  const task = order ? "what the order asked for" : "the original fix";
+  // A repair after a failed gate starts from the previous attempt's commit; after the analyzer turned an attempt down,
+  // nothing of it was kept and the worktree starts from the base again.
+  const lines =
+    job.startSha === job.baseSha
+      ? [
+          "## Your previous attempt was not kept",
+          "",
+          `SonarSource's analyzer on this machine found these issues in it, so the worktree is back where it started. ${order ? "Carry out the order" : "Fix the issue"} again without them:`,
+          "",
+        ]
+      : ["## SonarQube found new issues in your previous attempt", "", `Fix these as well, without undoing ${task}:`, ""];
+  for (const found of job.repairOf) lines.push(`- \`${found.rule}\` at \`${spot(found)}\`: ${found.message}`);
+  lines.push("");
+  return lines;
+}
+
+export function renderBrief(job: Job, rule: { name: string; description: string }, code: string, config: NightShiftConfig): string {
+  const { issue } = job;
+  const order = isOrder(issue);
+  const meta = { issueKey: issue.key, rule: issue.rule, path: issue.path, line: issue.line, attempt: job.attempt, repairOf: job.repairOf, ...(order ? { order: issue.message } : {}) };
+  const lines = [`<!-- nightshift-brief ${JSON.stringify(meta)} -->`, ...briefHead(job, rule, code), ...briefRepair(job)];
   if (config.tirion.vortex && !config.simulated) {
+    const check = order
+      ? `Use it, where it can analyze your change, to check that you brought no new issue into \`${issue.path}\`.`
+      : `Use it to read the rule above and, where it can analyze your change, to check that this issue is gone from \`${issue.path}\` and that you brought in no new issue.`;
     lines.push(
       "## Check your work with SonarQube",
       "",
-      `You can reach SonarQube (project \`${config.sonar.projectKey}\`) through Vortex. Use it to read the rule above and, where it can analyze your change, to check that this issue is gone from \`${issue.path}\` and that you brought in no new issue. SonarQube's quality gate on the pull request decides either way.`,
+      `You can reach SonarQube (project \`${config.sonar.projectKey}\`) through Vortex. ${check} SonarQube's quality gate on the pull request decides either way.`,
       "",
     );
   }
+  const others = matchesAny(issue.path, config.guard.testPaths) ? "other tests" : "tests";
   lines.push(
     "## The rules for this change",
     "",
-    `- Change only \`${issue.path}\`${config.guard.allowOtherFiles ? " unless another file must change with it" : ""}. Do not edit tests, lockfiles, CI or SonarQube settings.`,
+    `- Change only \`${issue.path}\`${config.guard.allowOtherFiles ? " unless another file must change with it" : ""}. Do not edit ${others}, lockfiles, CI or SonarQube settings.`,
     `- Keep the change under ${config.guard.maxChangedLines} changed lines.`,
     `- The tests (\`${config.checks.test.join(" ")}\`) must still pass. You may run them.`,
     "- Do not commit, push or open a pull request. Night Shift's Inspector checks your work and its Courier publishes it.",
-    "- When you are done, reply in one or two sentences: what you changed, and why it keeps behaviour the same.",
+    order
+      ? "- When you are done, reply in one or two sentences: what you changed, and how it carries out the order."
+      : "- When you are done, reply in one or two sentences: what you changed, and why it keeps behaviour the same.",
   );
   return lines.join("\n");
 }
@@ -271,7 +305,8 @@ function summaryOf(verdict: Verdict, inspection: InspectOut, publish: PublishOut
 }
 
 export function prTitle(issue: SonarIssue): string {
-  const text = `Night Shift: ${issue.rule.split(":").pop()} · ${issue.message}`;
+  const what = isOrder(issue) ? `Order ${orderNumber(issue)}` : issue.rule.split(":").pop();
+  const text = `Night Shift: ${what} · ${issue.message}`;
   return text.length > 96 ? `${text.slice(0, 95)}…` : text;
 }
 
@@ -354,7 +389,8 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
     inputSchema: { job: "object" },
     annotations: { idempotent: true },
     execute: effect("brief", async ({ job }: { job: Job }): Promise<BriefOut> => {
-      const rule = (await crew.sonar.rule(job.issue.rule).catch(() => null)) ?? { name: job.issue.rule, description: "" };
+      // An order has no SonarQube rule to look up: the person's words are the whole brief.
+      const rule = isOrder(job.issue) ? ORDER_INFO : ((await crew.sonar.rule(job.issue.rule).catch(() => null)) ?? { name: job.issue.rule, description: "" });
       const brief = renderBrief(job, rule, await codeAround(crew, job), config);
       const file = paths.brief(job.issue.key, job.attempt);
       writeJsonAtomic(`${file}.json`, { ruleName: rule.name });
@@ -402,6 +438,7 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
         passEnv: config.tirion.passEnv,
         env: crew.tirionEnv,
         retryDelayMs: config.simulated ? 200 : 30_000,
+        ...(isOrder(job.issue) ? { instruction: ORDER_INSTRUCTION } : {}),
       });
       writeJsonAtomic(paths.evidence(job.issue.key, job.attempt), run);
       const seconds = Math.round(run.durationMs / 1000);
@@ -445,7 +482,8 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
           config,
           env: crew.env,
           ...(crew.analyzer === undefined ? {} : { analyzer: crew.analyzer }),
-          target: { rule: job.issue.rule, path: job.issue.path, line: job.issue.line, message: job.issue.message },
+          // An order removes no issue: the analyzer only checks that the change brings in none.
+          target: isOrder(job.issue) ? null : { rule: job.issue.rule, path: job.issue.path, line: job.issue.line, message: job.issue.message },
         });
         accepted = verdict.accepted;
         reasons = [...verdict.reasons];
@@ -493,12 +531,14 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
     annotations: { idempotent: true },
     execute: effect("commit", async ({ job, inspect: verdict }: { job: Job; inspect: InspectOut }): Promise<CommitOut> => {
       if (!verdict.accepted) return { committed: false, sha: null };
+      const order = isOrder(job.issue);
       const result = await commitOnce(
         job.worktree,
-        `${prTitle(job.issue)}\n\nSonarQube issue ${job.issue.key} (${job.issue.rule}) at ${spot(job.issue)}.`,
+        order
+          ? `${prTitle(job.issue)}\n\nNight Order ${orderNumber(job.issue)} at ${spot(job.issue)}, written ${job.issue.createdAt}: ${job.issue.message}`
+          : `${prTitle(job.issue)}\n\nSonarQube issue ${job.issue.key} (${job.issue.rule}) at ${spot(job.issue)}.`,
         {
-          "Night-Shift-Issue": job.issue.key,
-          "Night-Shift-Rule": job.issue.rule,
+          ...(order ? { "Night-Shift-Order": String(orderNumber(job.issue)) } : { "Night-Shift-Issue": job.issue.key, "Night-Shift-Rule": job.issue.rule }),
           "Night-Shift-Night": job.night,
           "Night-Shift-Run": job.runId,
           "Fixed-By": "Tirion (Night Shift Fixer)",
@@ -599,6 +639,12 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
     }),
   });
 
+  /** Where a person reads about the issue: SonarQube's page, the rule's page for one found here, nothing for an order. */
+  const issueUrl = (issue: SonarIssue): string => {
+    if (isOrder(issue)) return "";
+    return issue.key.startsWith("local-") ? rspecUrl(issue.rule) : crew.sonar.issueUrl(issue.key);
+  };
+
   const receiptInput = (
     job: Job,
     parts: Partial<{ brief: BriefOut; fix: FixOut; inspect: InspectOut; explanation: string; commitSha: string | null; pr: PrRef | null; gate: GateOut; verdict: Verdict; summary: string; diff: string }>,
@@ -625,7 +671,7 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
       night: job.night,
       simulated: config.simulated,
       issue: job.issue,
-      issueUrl: job.issue.key.startsWith("local-") ? rspecUrl(job.issue.rule) : crew.sonar.issueUrl(job.issue.key),
+      issueUrl: issueUrl(job.issue),
       ruleName,
       attempt: job.attempt,
       repairOf: job.repairOf,
@@ -639,7 +685,11 @@ export function buildFixWorkflow(crew: Crew, job: Job) {
         linesChanged: parts.inspect?.linesChanged ?? 0,
         testsBefore: crew.baseTests,
         testsAfter: parts.inspect?.tests ?? null,
-        limits: { files: config.guard.maxChangedFiles, lines: config.guard.maxChangedLines },
+        limits: {
+          files: config.guard.maxChangedFiles,
+          lines: config.guard.maxChangedLines,
+          testFile: matchesAny(job.issue.path, config.guard.testPaths) ? job.issue.path : null,
+        },
         local: parts.inspect?.local?.ran ? { analyzer: parts.inspect.local.analyzer, note: parts.inspect.local.note, added: parts.inspect.local.added } : null,
       },
       explanation: parts.explanation ?? "",

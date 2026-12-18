@@ -1,11 +1,13 @@
 import { createProviderFromModel } from "@future-agi/omega-core";
 import type { ModelProvider, ModelRequest, ModelResponse } from "@future-agi/omega-core";
+import { isOrder, orderNumber } from "./orders.ts";
 import { plural, spot } from "./util.ts";
 
 export const OFFLINE_MODEL_ID = "night-shift:offline-scribe";
 
 export const SCRIBE_INSTRUCTIONS = [
   "You are Scribe on Night Shift, an overnight crew that fixes SonarQube issues while the team sleeps.",
+  "An issue whose rule is nightshift:order is a Night Order: a task a person on the team wrote in plain words, not a SonarQube finding.",
   "You get facts as JSON between <facts> tags. Write only from those facts: never invent tests, numbers, links or outcomes.",
   "Lead with anything that went wrong. Say plainly what is proven (tests, scope checks, SonarQube's gate) and what is not.",
   "Write GitHub-flavoured markdown, at most 170 words, no headings, no emoji.",
@@ -102,25 +104,39 @@ export function readFacts(request: ModelRequest): ScribeFacts | null {
 }
 
 const where = (issue: { path: string; line: number | null }): string => `\`${spot(issue)}\``;
+const tirionNote = (note: string): string => (note ? ` Its note: "${note}"` : "");
+
+/** What the crew was asked to do, in its source's terms: a Night Order a person wrote, or a SonarQube finding. */
+function askedFor(issue: IssueFacts, rejected: boolean): string {
+  if (isOrder(issue)) return `${rejected ? "**The order.**" : "**What was ordered.**"} Night Order ${orderNumber(issue)} at ${where(issue)}: ${issue.message}`;
+  return rejected
+    ? `**The issue.** SonarQube rule \`${issue.rule}\` (${issue.severity.toLowerCase()} ${issue.type.toLowerCase().replace("_", " ")}) at ${where(issue)}: ${issue.message}`
+    : `**What SonarQube flagged.** \`${issue.rule}\` (${issue.ruleName}) at ${where(issue)}: ${issue.message}`;
+}
+
+/** The PR text for an attempt the Inspector stopped: nothing was committed, so it says what was tried and who is next. */
+function rejectedPr(facts: PrFacts, files: string): string[] {
+  const { issue, inspection, tirion } = facts;
+  return [
+    `**What went wrong.** The Inspector rejected this attempt: ${inspection.reasons.join("; ")}. Nothing was committed or pushed.`,
+    "",
+    askedFor(issue, true),
+    "",
+    `**What Tirion tried.** It finished with status \`${tirion.status}\` after ${tirion.seconds}s and changed ${files}.${tirionNote(tirion.note)}`,
+    "",
+    isOrder(issue)
+      ? "**Next.** This order needs a person: reword it and order it again, or make the change by hand."
+      : "**Next.** This one needs a person. The crew lowered its trust in this rule, so it will be more careful with it.",
+  ];
+}
 
 export function writePrOffline(facts: PrFacts): string {
-  const { issue, change, inspection, tirion } = facts;
+  const { change, inspection, tirion } = facts;
   const files = change.files.map((f) => `\`${f.path}\` (+${f.added} −${f.removed})`).join(", ") || "no files";
   const lines: string[] = [];
   if (facts.simulated) lines.push("_Simulated night: SonarQube and Tirion were stand-ins._", "");
-  if (!inspection.accepted) {
-    lines.push(
-      `**What went wrong.** The Inspector rejected this attempt: ${inspection.reasons.join("; ")}. Nothing was committed or pushed.`,
-      "",
-      `**The issue.** SonarQube rule \`${issue.rule}\` (${issue.severity.toLowerCase()} ${issue.type.toLowerCase().replace("_", " ")}) at ${where(issue)}: ${issue.message}`,
-      "",
-      `**What Tirion tried.** It finished with status \`${tirion.status}\` after ${tirion.seconds}s and changed ${files}.${tirion.note ? ` Its note: "${tirion.note}"` : ""}`,
-      "",
-      "**Next.** This one needs a person. The crew lowered its trust in this rule, so it will be more careful with it.",
-    );
-    return lines.join("\n");
-  }
-  lines.push(`**What SonarQube flagged.** \`${issue.rule}\` (${issue.ruleName}) at ${where(issue)}: ${issue.message}`, "");
+  if (!inspection.accepted) return [...lines, ...rejectedPr(facts, files)].join("\n");
+  lines.push(askedFor(facts.issue, false), "");
   if (facts.repairOf.length > 0) {
     const found = facts.repairOf.map((i) => `\`${i.rule}\` at ${where(i)}`).join(", ");
     const them = facts.repairOf.length === 1 ? "it" : "them";
@@ -132,7 +148,7 @@ export function writePrOffline(facts: PrFacts): string {
     );
   }
   lines.push(
-    `**What changed.** Tirion edited ${files}, ${plural(change.lines, "line")} in all.${tirion.note ? ` Its note: "${tirion.note}"` : ""}`,
+    `**What changed.** Tirion edited ${files}, ${plural(change.lines, "line")} in all.${tirionNote(tirion.note)}`,
     "",
     `**What is proven.** The tests (\`${inspection.testCommand}\`) ${inspection.testsBefore === "passed" && inspection.testsAfter === "passed" ? "passed before and after the change" : `were ${inspection.testsBefore} before and ${inspection.testsAfter} after`}. Only allowed files changed, within the size limit.${inspection.analyzer ? ` SonarSource's rules, run on this machine (${inspection.analyzer.replace(/\.$/, "")}).` : ""}`,
     "",

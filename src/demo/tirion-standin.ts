@@ -2,7 +2,7 @@
  * A scripted stand-in for Tirion, for the keyless demo and the tests. It takes the same headless flags Night Shift passes
  * to Tirion, reads the brief from stdin, and applies a canned edit for the rules in the example project. It is not an AI
  * and not Tirion: two of its edits are deliberately flawed, so the demo can show the Inspector rejecting a change that
- * breaks a test and SonarQube sending a fix back for repair.
+ * breaks a test and SonarQube sending a fix back for repair. It carries out only the Night Orders it has a script for.
  *
  * Exit codes follow Tirion's: 0 done, 1 stopped short, 2 malformed command.
  */
@@ -17,6 +17,8 @@ interface BriefMeta {
   readonly line: number | null;
   readonly attempt: number;
   readonly repairOf: readonly { rule: string; path: string; line: number | null; message: string }[];
+  /** A Night Order's words, when the brief is for one. */
+  readonly order?: string;
 }
 
 interface Change {
@@ -119,8 +121,30 @@ const rethrow: Edit = (source, meta) => {
   };
 };
 
+/** The demo's Night Order: pin down how summarize() reports a refund, before anyone refactors it. */
+const addRefundTest: Edit = (source, meta) => {
+  if (!source.includes("summarize(") || source.includes("without listing it")) return null;
+  const test = [
+    'test("summarize counts a refund without listing it when includeRefunds is not set", () => {',
+    '  const result = summarize([{ id: 5, status: "refunded" }]);',
+    "  assert.deepEqual(result.lines, []);",
+    "  assert.equal(result.refunds, 1);",
+    "});",
+  ];
+  return {
+    text: `${source.trimEnd()}\n\n${test.join("\n")}\n`,
+    summary: `Added a test to ${meta.path} that pins down how summarize() reports a refund when includeRefunds is not set: counted, not listed. No code under test changed.`,
+  };
+};
+
+/** The orders the stand-in has a script for, by a word in the order. Any other order stops it short: it cannot read. */
+const ORDERS: readonly { readonly word: RegExp; readonly edit: Edit }[] = [{ word: /\brefunds?\b/i, edit: addRefundTest }];
+
+const carryOutOrder: Edit = (source, meta) => ORDERS.find((o) => o.word.test(meta.order ?? ""))?.edit(source, meta) ?? null;
+
 /** The scripted edits by rule number, so `javascript:S3358` and `typescript:S3358` get the same one. */
 const EDITS: Record<string, Edit> = {
+  order: carryOutOrder,
   S1481: removeUnusedDeclaration,
   S1854: dropDeadStore,
   S1126: returnCondition,
@@ -143,6 +167,9 @@ export function applyBrief(workspace: string, meta: BriefMeta): Change | { error
   const id = meta.rule.slice(meta.rule.indexOf(":") + 1);
   const edit = Object.hasOwn(EDITS, id) ? EDITS[id] : undefined;
   if (!edit) return { error: `The stand-in has no scripted fix for ${meta.rule}.` };
+  if (meta.order !== undefined && !ORDERS.some((o) => o.word.test(meta.order ?? ""))) {
+    return { error: "The stand-in has no script for this order. It is not an AI; real Tirion reads the order and carries it out." };
+  }
   const file = resolve(workspace, meta.path);
   const inside = relative(workspace, file);
   if (inside.startsWith("..") || isAbsolute(inside)) return { error: `${meta.path} is outside the workspace.` };

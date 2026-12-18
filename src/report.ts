@@ -5,6 +5,7 @@ import type { NightShiftConfig } from "./config.ts";
 import { deliverSummary, deliveryTargets } from "./deliver.ts";
 import type { LogEvent } from "./log.ts";
 import { factsMessage, SCRIBE_INSTRUCTIONS, writeMorningOffline, type MorningFacts, type ScribeModel } from "./model.ts";
+import { issueLabel, isOrder, orderNumber } from "./orders.ts";
 import { renderHtml } from "./report-html.ts";
 import { prLabel } from "./receipt.ts";
 import {
@@ -84,7 +85,22 @@ export function sourceWords(source: IssueSource | undefined): string {
   }
 }
 
-export const itemLabel = (item: NightItem): string => `${item.issue.rule.split(":").pop()} in ${spot(item.issue)}`;
+export const itemLabel = (item: NightItem): string => issueLabel(item.issue);
+
+/** The items table's rule column: the SonarQube rule, or the order's number. */
+export const ruleText = (item: NightItem): string => (isOrder(item.issue) ? `Night Order ${orderNumber(item.issue)}` : item.issue.rule);
+
+/** The items table's heading. */
+export const itemsHeading = (night: NightState): string => (night.items.some((i) => isOrder(i.issue)) ? "Every issue and order the crew worked" : "Every issue the crew worked");
+
+/** What the Dispatcher read and picked, in the report's words. */
+export function planSentence(night: NightState, source: string): string {
+  const plan = night.plan;
+  if (!plan) return "No plan was made.";
+  const issues = plan.source === "orders" ? "no SonarQube issues (SonarQube could not be asked)" : `${plural(plan.considered, "open issue")} from ${source}`;
+  const read = plan.orders ? `${issues} and ${plural(plan.orders, "Night Order")}` : issues;
+  return `The Dispatcher read ${read}, and picked ${night.items.length} within the risk budget (${plan.budget.used} of ${plan.budget.total} points).`;
+}
 
 export function buildReportData(input: {
   night: NightState;
@@ -125,7 +141,8 @@ export function buildReportData(input: {
   for (const item of byStatus.rejected) {
     const reasons = item.attempts.at(-1)?.outcome?.reasons.join("; ") ?? item.note;
     wentWrong.push(`The Inspector rejected the fix for ${itemLabel(item)}: ${reasons}.`);
-    needsYou.push(`${itemLabel(item)} (\`${item.issue.rule}\`) needs a person. The crew's fix was rejected: ${reasons}.`);
+    const rule = isOrder(item.issue) ? "" : ` (\`${item.issue.rule}\`)`;
+    needsYou.push(`${itemLabel(item)}${rule} needs a person. The crew's ${isOrder(item.issue) ? "change" : "fix"} was rejected: ${reasons}.`);
   }
   for (const item of byStatus["gate-failed"]) {
     wentWrong.push(`SonarQube's gate failed on ${prLabel(item.pr)} for ${itemLabel(item)} after ${plural(item.attempts.length, "attempt")}: ${item.gate?.detail ?? "no detail"}`);
@@ -141,11 +158,16 @@ export function buildReportData(input: {
     }
   }
   for (const item of byStatus.error) {
+    const back = isOrder(item.issue) ? " The order waits for the next night." : "";
     wentWrong.push(`${itemLabel(item)}: ${item.note}`);
-    needsYou.push(`Check why the crew could not finish ${itemLabel(item)}: ${item.note}`);
+    needsYou.push(`Check why the crew could not finish ${itemLabel(item)}: ${item.note}${back}`);
   }
   if (byStatus["not-started"].length) {
-    wentWrong.push(`The night ran out before ${plural(byStatus["not-started"].length, "planned fix", "planned fixes")}: ${byStatus["not-started"].map(itemLabel).join(", ")}.`);
+    const orders = byStatus["not-started"].filter((i) => isOrder(i.issue)).length;
+    let back = "";
+    if (orders === 1) back = " The Night Order among them waits for the next night.";
+    else if (orders > 1) back = ` The ${orders} Night Orders among them wait for the next night.`;
+    wentWrong.push(`The night ran out before ${plural(byStatus["not-started"].length, "planned fix", "planned fixes")}: ${byStatus["not-started"].map(itemLabel).join(", ")}.${back}`);
   }
   const outages = night.outages ?? [];
   const downMs = outages.reduce((sum, o) => sum + Math.max(0, Date.parse(o.to ?? night.finishedAt ?? new Date().toISOString()) - Date.parse(o.from)), 0);
@@ -160,7 +182,10 @@ export function buildReportData(input: {
       `${itemLabel(item)} is fixed and committed${sha ? ` (\`${sha.slice(0, 7)}\`)` : ""} on \`${item.branch}\` but the line was down. Run \`night-shift sync\` once it is back: the crew publishes it and asks SonarQube's gate.`,
     );
   }
-  for (const item of byStatus.closed) wentWrong.push(`A person closed ${prLabel(item.pr)} (${itemLabel(item)}) without merging; the crew counts that against \`${item.issue.rule}\`.`);
+  for (const item of byStatus.closed) {
+    const counted = isOrder(item.issue) ? "" : `; the crew counts that against \`${item.issue.rule}\``;
+    wentWrong.push(`A person closed ${prLabel(item.pr)} (${itemLabel(item)}) without merging${counted}.`);
+  }
   for (const item of byStatus["awaiting-gate"]) {
     needsYou.push(
       item.pr?.local
@@ -331,10 +356,7 @@ export function renderMarkdown(data: ReportData): string {
 
   out.push("## B · Background", "");
   if (night.plan) {
-    out.push(
-      `The Dispatcher read ${plural(night.plan.considered, "open issue")} from ${data.line.source} and picked ${night.items.length} within the risk budget (${night.plan.budget.used} of ${night.plan.budget.total} points; at most ${night.settings.maxFixes} fixes, ${night.settings.maxAttempts} attempts each).`,
-      "",
-    );
+    out.push(`${planSentence(night, data.line.source)} At most ${night.settings.maxFixes} fixes a night, ${night.settings.maxAttempts} attempts each.`, "");
     if (data.skippedByCode.length) {
       out.push("| Left out because | Issues | For example |", "|---|---|---|");
       for (const s of data.skippedByCode) out.push(`| ${s.code} | ${s.count} | ${cell(s.example)} |`);
@@ -362,13 +384,14 @@ export function renderMarkdown(data: ReportData): string {
     }
   }
 
-  out.push("## A · Assessment", "", "### Every issue the crew worked", "");
+  out.push("## A · Assessment", "", `### ${itemsHeading(night)}`, "");
   if (night.items.length) {
     out.push("| # | Issue | Rule | Verdict | Attempts | Tests after | SonarQube gate | PR | Receipt |", "|---|---|---|---|---|---|---|---|---|");
     night.items.forEach((item, i) => {
       const last = item.attempts.at(-1)?.outcome;
+      const rule = isOrder(item.issue) ? ruleText(item) : `\`${item.issue.rule}\``;
       out.push(
-        `| ${i + 1} | ${cell(`${spot(item.issue)}: ${item.issue.message}`)} | \`${item.issue.rule}\` | ${statusWord(item.status)} | ${item.attempts.length} | ${cell(last?.tests.after ?? "–")} | ${item.gate?.state ?? "–"} | ${cell(prLabel(item.pr))} | ${last ? `[receipt](receipts/${last.receipt.split("/").pop()})` : "–"} |`,
+        `| ${i + 1} | ${cell(`${spot(item.issue)}: ${item.issue.message}`)} | ${rule} | ${statusWord(item.status)} | ${item.attempts.length} | ${cell(last?.tests.after ?? "–")} | ${item.gate?.state ?? "–"} | ${cell(prLabel(item.pr))} | ${last ? `[receipt](receipts/${last.receipt.split("/").pop()})` : "–"} |`,
       );
     });
     out.push("");

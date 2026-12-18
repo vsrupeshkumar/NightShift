@@ -1,5 +1,6 @@
 import type { ReportData } from "./report.ts";
-import { itemLabel, statusWord } from "./report.ts";
+import { isOrder } from "./orders.ts";
+import { itemLabel, itemsHeading, planSentence, ruleText, statusWord } from "./report.ts";
 import type { PrRef } from "./state.ts";
 import { clockTime, formatDuration, plural } from "./util.ts";
 
@@ -23,7 +24,11 @@ interface Panel {
 }
 
 function clockInCaption(data: ReportData): string {
-  if (data.night.plan) return `The Dispatcher reads ${plural(data.night.plan.considered, "SonarQube issue")} and picks ${data.night.items.length}.`;
+  const plan = data.night.plan;
+  if (plan) {
+    const orders = plan.orders ? ` and ${plural(plan.orders, "Night Order")}` : "";
+    return `The Dispatcher reads ${plural(plan.considered, "SonarQube issue")}${orders} and picks ${data.night.items.length}.`;
+  }
   if (data.night.base && !data.night.base.tests.passed) return "The tests are red on main. The crew stands down.";
   return "The crew clocks in.";
 }
@@ -114,7 +119,8 @@ export function renderHtml(data: ReportData): string {
       const last = item.attempts.at(-1)?.outcome;
       const pr = prCell(item.pr);
       const receipt = last ? `<a href="receipts/${escapeHtml(last.receipt.split("/").pop() ?? "")}">receipt</a>` : "–";
-      return `<tr><td>${i + 1}</td><td>${escapeHtml(itemLabel(item))}<br><span class="meta">${escapeHtml(item.issue.message)}</span></td><td><code>${escapeHtml(item.issue.rule)}</code></td><td>${escapeHtml(statusWord(item.status))}</td><td>${item.attempts.length}</td><td>${escapeHtml(last?.tests.after ?? "–")}</td><td>${escapeHtml(item.gate?.state ?? "–")}</td><td>${pr}</td><td>${receipt}</td></tr>`;
+      const rule = isOrder(item.issue) ? escapeHtml(ruleText(item)) : `<code>${escapeHtml(item.issue.rule)}</code>`;
+      return `<tr><td>${i + 1}</td><td>${escapeHtml(itemLabel(item))}<br><span class="meta">${escapeHtml(item.issue.message)}</span></td><td>${rule}</td><td>${escapeHtml(statusWord(item.status))}</td><td>${item.attempts.length}</td><td>${escapeHtml(last?.tests.after ?? "–")}</td><td>${escapeHtml(item.gate?.state ?? "–")}</td><td>${pr}</td><td>${receipt}</td></tr>`;
     })
     .join("");
   const trustRows = data.trust
@@ -155,11 +161,11 @@ ${data.narrative ? `<div class="note">${data.narrative.split(/\n+/).map((p) => `
 <div class="cards"><div class="card wrong"><h3>What went wrong</h3>${list(data.wentWrong, "Nothing the crew could see went wrong.", true)}</div>
 <div class="card you"><h3>Needs you</h3>${list(data.needsYou, "Nothing.")}</div></div>
 <h2>B · Background</h2>
-<p>${night.plan ? `The Dispatcher read ${plural(night.plan.considered, "open issue")} from ${escapeHtml(data.line.source)} and picked ${night.items.length} within the risk budget (${night.plan.budget.used} of ${night.plan.budget.total} points).` : "No plan was made."}${data.line.sourceNote ? ` ${escapeHtml(data.line.sourceNote)}` : ""}${data.line.outages.length ? ` The line to SonarQube or GitHub was down ${plural(data.line.outages.length, "time")} tonight; the crew kept working on this machine.` : ""}</p>
+<p>${escapeHtml(planSentence(night, data.line.source))}${data.line.sourceNote ? ` ${escapeHtml(data.line.sourceNote)}` : ""}${data.line.outages.length ? ` The line to SonarQube or GitHub was down ${plural(data.line.outages.length, "time")} tonight; the crew kept working on this machine.` : ""}</p>
 ${data.skippedByCode.length ? `<table><tr><th>Left out because</th><th>Issues</th><th>For example</th></tr>${data.skippedByCode.map((r) => `<tr><td>${escapeHtml(r.code)}</td><td>${r.count}</td><td>${escapeHtml(r.example)}</td></tr>`).join("")}</table>` : ""}
 <p>Every fix went through eight checkpointed Omega steps: brief → fix (Tirion) → inspect → explain → commit → publish → gate (SonarQube) → record.</p>
 <h2>A · Assessment</h2>
-<h3>Every issue the crew worked</h3>
+<h3>${escapeHtml(itemsHeading(night))}</h3>
 ${rows ? `<table><tr><th>#</th><th>Issue</th><th>Rule</th><th>Verdict</th><th>Attempts</th><th>Tests after</th><th>Gate</th><th>PR</th><th>Receipt</th></tr>${rows}</table>` : "<p>None.</p>"}
 <h3>Trust ledger</h3>
 ${trustRows ? `<table><tr><th>Rule</th><th>Good</th><th>Bad</th><th>Trust (80% range)</th><th>Tonight</th><th>Status</th></tr>${trustRows}</table>` : "<p>No rule was judged tonight.</p>"}

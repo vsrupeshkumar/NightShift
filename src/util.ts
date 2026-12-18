@@ -245,3 +245,13 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 export function spot(where: { readonly path: string; readonly line?: number | null }): string {
   return where.line ? `${where.path}:${where.line}` : where.path;
 }
+
+/** True when a process with this pid is running, including one this user may not signal (EPERM). */
+export const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};

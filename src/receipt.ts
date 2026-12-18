@@ -1,7 +1,8 @@
 import type { TestRun } from "./inspector.ts";
+import { isOrder, orderNumber } from "./orders.ts";
 import type { SonarIssue } from "./sonar.ts";
 import type { AttemptOutcome, FoundIssue, GateSummary, PrRef } from "./state.ts";
-import { formatDuration, spot } from "./util.ts";
+import { formatDuration, plural, spot } from "./util.ts";
 
 export interface ReceiptInput {
   readonly night: string;
@@ -29,7 +30,8 @@ export interface ReceiptInput {
     readonly linesChanged: number;
     readonly testsBefore: TestRun;
     readonly testsAfter: TestRun | null;
-    readonly limits: { readonly files: number; readonly lines: number };
+    /** The scope guard's limits. testFile is the one test file the change may edit: the file a task in a test names. */
+    readonly limits: { readonly files: number; readonly lines: number; readonly testFile?: string | null };
     /** SonarSource's analyzer on this machine, when it looked at the change. */
     readonly local?: { readonly analyzer: string; readonly note: string; readonly added: readonly FoundIssue[] } | null;
   };
@@ -70,11 +72,37 @@ export function prLabel(pr: PrRef | null): string {
   return pr.url ? `[#${pr.number}](${pr.url})` : `#${pr.number}`;
 }
 
+const escapeCell = (text: string) => text.replace(/\|/g, "\\|");
+
+/** The PR-body row that says what the work was: the SonarQube issue (linked, when there is a link), or the Night Order. */
+export function issueRow(issue: SonarIssue, url: string | null): string {
+  if (isOrder(issue)) return `| Night Order | ${orderNumber(issue)} at \`${spot(issue)}\`: ${escapeCell(issue.message)} |`;
+  const link = url ? `[${issue.key}](${url}) ` : "";
+  return `| SonarQube issue | ${link}\`${issue.rule}\` at \`${spot(issue)}\` |`;
+}
+
+/** The receipt's rows about the work: the SonarQube issue and its rule, or the order in the person's words. */
+function workRows(r: ReceiptInput): string[] {
+  const { issue } = r;
+  if (isOrder(issue)) return [`| Night Order | ${orderNumber(issue)}, written ${issue.createdAt}: ${escapeCell(issue.message)} |`];
+  return [
+    `| SonarQube issue | [${issue.key}](${r.issueUrl}): ${issue.severity} ${issue.type.replace("_", " ").toLowerCase()}, ${escapeCell(issue.message)} |`,
+    `| Rule | \`${issue.rule}\` ${escapeCell(r.ruleName)} |`,
+  ];
+}
+
 /** The proof that travels with every fix: what was asked, what changed, what was checked, and by whom. */
+/** The scope guard's limits as the receipt states them. */
+function limitsText(limits: ReceiptInput["inspection"]["limits"]): string {
+  const tests = limits.testFile ? `tests only in \`${limits.testFile}\`` : "no tests";
+  return `${plural(limits.files, "file")}, ${limits.lines} lines, ${tests}, no protected paths`;
+}
+
 export function renderReceipt(r: ReceiptInput): string {
   const { issue, tirion, inspection } = r;
   const out: string[] = [];
-  out.push(`# Receipt: \`${issue.rule}\` in ${loc(issue)} (attempt ${r.attempt})`, "");
+  const title = isOrder(issue) ? `Night Order ${orderNumber(issue)}` : `\`${issue.rule}\``;
+  out.push(`# Receipt: ${title} in ${loc(issue)} (attempt ${r.attempt})`, "");
   if (r.simulated) out.push("> **Simulated night.** SonarQube and Tirion were stand-ins; this receipt shows the format, not a real fix.", "");
   out.push(
     "| | |",
@@ -82,8 +110,7 @@ export function renderReceipt(r: ReceiptInput): string {
     `| Verdict | ${VERDICT_LABEL[r.verdict]} |`,
     `| In short | ${r.summary.replace(/\|/g, "\\|")} |`,
     `| Night | ${r.night} |`,
-    `| SonarQube issue | [${issue.key}](${r.issueUrl}): ${issue.severity} ${issue.type.replace("_", " ").toLowerCase()}, ${issue.message.replace(/\|/g, "\\|")} |`,
-    `| Rule | \`${issue.rule}\` ${r.ruleName.replace(/\|/g, "\\|")} |`,
+    ...workRows(r),
     `| Branch | \`${r.branch}\` from base \`${r.baseSha.slice(0, 7)}\`${r.commitSha ? `, commit \`${r.commitSha.slice(0, 7)}\`` : ""} |`,
     `| Pull request | ${prLabel(r.pr)} |`,
     "",
@@ -105,7 +132,7 @@ export function renderReceipt(r: ReceiptInput): string {
   out.push(
     "## 2. Inspection (Inspector)",
     "",
-    `- Scope: ${files}; ${inspection.linesChanged} line${inspection.linesChanged === 1 ? "" : "s"} in all (limits: ${inspection.limits.files} file${inspection.limits.files === 1 ? "" : "s"}, ${inspection.limits.lines} lines, no tests, no protected paths)`,
+    `- Scope: ${files}; ${plural(inspection.linesChanged, "line")} in all (limits: ${limitsText(inspection.limits)})`,
     `- Tests on the base branch: ${testLine(inspection.testsBefore)}`,
     `- Tests with the fix: ${testLine(inspection.testsAfter)}`,
     `- SonarSource's rules on this machine: ${inspection.local ? `${inspection.local.note} (${inspection.local.analyzer}, no network)` : "not run"}`,
@@ -155,7 +182,7 @@ export function renderPrBody(r: ReceiptInput, receiptPath: string): string {
     "",
     "| Check | Result |",
     "|---|---|",
-    `| SonarQube issue | [${r.issue.key}](${r.issueUrl}) \`${r.issue.rule}\` at \`${spot(r.issue)}\` |`,
+    issueRow(r.issue, r.issueUrl || null),
     `| Fixer | Tirion \`${r.tirion.status}\` in ${formatDuration(r.tirion.seconds * 1000)} |`,
     `| Scope | ${files}: ${r.inspection.linesChanged} line${r.inspection.linesChanged === 1 ? "" : "s"}, within limits |`,
     `| Tests before | ${testLine(r.inspection.testsBefore)} |`,

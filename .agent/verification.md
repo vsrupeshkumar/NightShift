@@ -1,5 +1,20 @@
 # Verification
 
+## 2026-12-18: Night Orders (this container, Node 22.23.5)
+
+| Check | Command | Result |
+|---|---|---|
+| Types | `npx tsc --noEmit` | Passed |
+| Tests | `npm test` | Passed: 162 tests, 0 failed, twice; `npm run coverage` below ran them again after the last code change |
+| Tests and coverage | `npm run coverage` | Passed: 162 tests in 43 suites, 0 failed; 96.27% lines, 83.86% branches, 90.91% functions on `src/`; `orders.ts` 100% lines, `planner.ts` 100% |
+| Orders on their own | `node --test test/orders.test.ts` | Passed: 17 tests (ledger, planner, trust, brief, stand-in, receipt, Scribe) |
+| Demo | `node src/cli.ts demo` (what `npm run demo` runs), from a scratch directory | Passed: exit 0, "finished in 29s"; Order 1 shipped first (commit trailer `Night-Shift-Order: 1`), then S1481, S1126 and S3358 (2 attempts) shipped, S2486 rejected; 0 finished steps repeated |
+| Pull the plug | `node src/cli.ts demo --pull-the-plug` | Passed: exit 0, "finished in 42s"; 5 crew processes, 4 plugs pulled, 0 finished steps repeated; 2 cut-off steps re-run (fix of AZnsDemo01 a1, gate of AZnsDemo02 a1), 1 replayed by Omega's journal (commit of AZnsDemo01 a1), 1 handed back from its saved result (publish of AZnsDemo03 a1); same outcomes as the demo |
+| Cut the cable | `node src/cli.ts demo --cut-the-cable` | Passed: exit 0, "finished in 30s" (31 s wall clock); cut 8 s in, after the order was recorded; restored 11 s later; the crew logged 1 outage ("The line is back after 11s"), held 3 fixes and released 3; S3358 failed its gate once released and was repaired; same outcomes as the demo |
+| SonarSource rules | the same `eslint` + `eslint-plugin-sonarjs` 4.2.3 setup as below, over `src/`, compared with the same scan of the last pushed commit (`6bf3787`) | 0 bugs, 0 vulnerabilities, 0 security hotspots; 58 code smells (39 S4624, 19 S3776) against 62 at `6bf3787`; this round adds none |
+| Duplication | `jscpd` 4.3.0, `--min-lines 5 --min-tokens 50`, over `src/` | 0 clones (was 2, both older than this round) |
+| Real services | — | Not run this round: no change to the SonarQube, GitHub or Tirion clients |
+
 ## 2026-12-17 (this container, Node 22.23.5)
 
 | Check | Command | Result |

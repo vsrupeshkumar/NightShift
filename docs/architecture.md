@@ -23,15 +23,15 @@ crew exits unexpectedly more than five times in 30 minutes, the Supervisor gives
 `runNight` (src/night.ts) moves through a sequence of phases, saving `state.json` after every change:
 
 1. **planning**: resolve the base commit (the remote's branch after a fetch), run the tests on it (a red base stops
-   the night), read open issues from SonarQube, and let the planner (src/planner.ts) pick tonight's within the risk
-   budget, the per-file cap and the trust ledger's bench.
+   the night), read the waiting Night Orders and the open issues from SonarQube, and let the planner (src/planner.ts)
+   pick tonight's within the risk budget, the per-file cap and the trust ledger's bench. Orders come first.
 2. **working**: one Omega workflow run per attempt per issue (src/workflow.ts). If the gate fails, or SonarSource's
    rules on this machine turn the change down, a repair attempt follows, while attempts and time remain. Between
    issues, fixes held while the line was down go out; with only held fixes left, the crew waits for the line.
 3. **patrol**: until `night.end`, re-check gates still pending, notice PRs that people merged or closed, and ask
    SonarQube whether merged fixes are gone from the main branch.
-4. **reporting**: the Scribe writes the SBAR handover (src/report.ts, src/report-html.ts), which can be delivered to
-   Slack or Discord (src/deliver.ts).
+4. **reporting**: Night Orders the night did not carry out go back to waiting, then the Scribe writes the SBAR
+   handover (src/report.ts, src/report-html.ts), which can be delivered to Slack or Discord (src/deliver.ts).
 5. **done**.
 
 ## One attempt: an Omega workflow
@@ -41,11 +41,11 @@ and a journal in `FileOmegaDurableTaskJournalStore`:
 
 | Step | Kind | Actor | Does |
 |---|---|---|---|
-| brief | `toolStep` | Dispatcher | Writes Tirion's brief: the issue, the code around it, the rule, what SonarQube found last time, and the limits |
+| brief | `toolStep` | Dispatcher | Writes Tirion's brief: the issue and its rule, or the Night Order in the person's words; the code around it, what SonarQube found last time, and the limits |
 | fix | `toolStep` | Fixer | Resets the worktree to the attempt's start commit, then runs Tirion headless (`--prompt-permission-mode fail-on-ask --format result-json`) with an allow-listed environment |
 | inspect | `toolStep` | Inspector | Scope guard, then the tests, compared with the base's result, then SonarSource's rules (`eslint-plugin-sonarjs`) on the base and the change, on this machine |
 | explain | `agentStep` | Scribe | Explains the change for the reviewer, through the configured model or the offline writer |
-| commit | `toolStep` | Courier | One commit per attempt, with `Night-Shift-Run` and `Night-Shift-Issue` trailers |
+| commit | `toolStep` | Courier | One commit per attempt, with `Night-Shift-Run` and `Night-Shift-Issue` (or `Night-Shift-Order`) trailers |
 | publish | `toolStep` | Courier | Pushes, then opens or updates the draft PR. Local mode keeps the branch local |
 | gate | `toolStep`, read-only | Inspector | Polls SonarQube's quality gate for that PR or branch until it is judged at the expected SHA |
 | record | `toolStep` | Dispatcher, Courier | Writes the receipt, records the verdict in the trust ledger, and marks the PR ready (and turns on auto-merge, when that is enabled) only if the gate passed |
@@ -105,11 +105,41 @@ the summary again where posting had failed.
 `npm run demo:cable` cuts the simulator's connections from the demo's process, so the crew, in its own process, finds
 out the way it would on a real night.
 
+## Night Orders
+
+A Night Order is a task a person leaves in plain words for one file (`night-shift order`, src/orders.ts). Orders are
+kept in `.nightshift/orders.jsonl`, an append-only ledger of events: `add`, `cancel`, `plan`, `skip` and `return`. Reading
+it folds the events into each order's state (waiting, planned for a night, or cancelled); an order's number is its
+place among the `add` lines. Nothing is ever rewritten, so a kill mid-write loses at most the last line, which the
+reader skips.
+
+At planning, each waiting order (and any this night already planned, after a restart) becomes a synthetic issue: rule
+`nightshift:order`, key `order-<n>`, severity MAJOR, 15 minutes, so 4 risk points. The planner takes orders first,
+oldest first, past the rule filters, the trust ledger's bench and the issue history, but not past the path rules, the
+protected paths, a missing file, the per-file cap, `budget.maxFixes` or the risk budget. The plan is written to the
+ledger before the night's state, and an order cancelled in between is dropped from the night.
+
+In the workflow, an order changes only what the person's words call for:
+
+| Part | For an order |
+|---|---|
+| brief | "Carry out one Night Order", the person's words and when they were written; the top of the file when no line is given |
+| fix | Tirion's `--prompt` asks it to carry out the order, not to fix a SonarQube issue |
+| inspect | SonarSource's rules must find nothing new in the change; there is no issue to see gone |
+| commit, receipt, PR | Name the order and its number; no SonarQube link |
+| record | The trust ledger ignores the verdict: an order is not a rule |
+
+If the Dispatcher cannot get the night's issues at all, SonarQube's snapshot and the analyzer included, and orders are
+waiting, the night goes ahead on the orders alone (`plan.source` is `orders`). At reporting, orders that were not
+started, or ended in an error of the crew's own, return to waiting with the reason; a rejected or failed change stays
+with its night.
+
 ## Trust
 
 `TrustLedger` (src/trust.ts) stores verdicts in Omega's `FileMemoryStore`, so the ledger outlives any one night. A
 rule's trust is the mean of Beta(1 + good, 1 + bad) over each issue's latest verdict. It is shown in the report with
 an 80% range. The planner benches a rule after `rules.benchAfter` judged attempts with trust below `rules.benchBelow`.
+Night Orders never enter the ledger.
 
 ## Modules
 
@@ -120,7 +150,8 @@ an 80% range. The planner benches a rule after `rules.benchAfter` judged attempt
 | `supervisor.ts` | The crew's parent: restarts, drills, crash-loop limit |
 | `night.ts` | The night's phases, the work loop, repairs, the patrol |
 | `workflow.ts` | The eight-step Omega workflow, saved step results, the Scribe's cached answers |
-| `planner.ts` | Which issues tonight, and why the rest wait |
+| `planner.ts` | Which orders and issues tonight, and why the rest wait |
+| `orders.ts` | The Night Orders ledger: leaving, cancelling, planning and returning orders, and their synthetic issues |
 | `tirion.ts` | Tirion's arguments, environment allow-list, exit-code meaning, result parsing |
 | `inspector.ts` | Scope guard and test runs |
 | `git.ts` | Worktrees, commit-once, push, diffs |

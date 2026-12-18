@@ -176,8 +176,8 @@ describe("a night that opens pull requests (fake GitHub, simulated SonarQube)", 
     assert.equal(result.exitCode, 0, result.message);
     const byRule = Object.fromEntries(night.items.map((i) => [i.issue.rule.split(":").pop(), i]));
     assert.equal(byRule.S2486?.pr, null, "the Inspector rejected this one, so nothing was published");
-    assert.equal(prs.size, 3);
-    for (const rule of ["S1481", "S1126", "S3358"]) {
+    assert.equal(prs.size, 4);
+    for (const rule of ["order", "S1481", "S1126", "S3358"]) {
       const item = byRule[rule];
       assert.ok(item?.pr && !item.pr.local && item.pr.number !== null, `${rule} has a PR`);
       const pr = prs.get(item.pr.number);
@@ -192,7 +192,7 @@ describe("a night that opens pull requests (fake GitHub, simulated SonarQube)", 
       assert.match(pr.body, new RegExp(`<!-- night-shift issue=${item.key} `));
     }
     assert.equal(byRule.S3358?.attempts.length, 2);
-    assert.equal(events.filter((e) => e.what === "opened").length, 3, "the repair went to the same PR, not a new one");
+    assert.equal(events.filter((e) => e.what === "opened").length, 4, "the repair went to the same PR, not a new one");
     assert.ok((demo.simulator.requests.get("/api/project_pull_requests/list") ?? 0) > 0, "the gate asked about pull requests");
   });
 
@@ -213,7 +213,7 @@ describe("a night that opens pull requests (fake GitHub, simulated SonarQube)", 
 
   test("the patrol saw the merges, and the token was never written to disk", () => {
     const statuses = night.items.map((i) => i.status).sort();
-    assert.deepEqual(statuses, ["merged", "merged", "merged", "rejected"]);
+    assert.deepEqual(statuses, ["merged", "merged", "merged", "merged", "rejected"]);
     const written = [...filesUnder(demo.config.stateDir), ...filesUnder(demo.config.runsDir), ...filesUnder(remote)];
     assert.ok(written.length > 10);
     for (const path of written) assert.ok(!readFileSync(path, "utf8").includes(TOKEN), `${path} holds the token`);

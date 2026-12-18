@@ -1,4 +1,5 @@
 import { FileMemoryStore } from "@future-agi/omega-memory";
+import { ORDER_RULE } from "./orders.ts";
 
 export type Verdict = "success" | "failure";
 
@@ -71,8 +72,12 @@ export class TrustLedger {
     return out.sort((x, y) => x.at.localeCompare(y.at));
   }
 
-  /** Records a verdict once: the same night, issue, attempt and source is never counted twice, even after a restart. */
+  /**
+   * Records a verdict once: the same night, issue, attempt and source is never counted twice, even after a restart. A
+   * Night Order carries no rule to learn about, so its verdicts are not recorded.
+   */
   async record(event: Omit<TrustEvent, "at"> & { at?: string }): Promise<boolean> {
+    if (event.rule === ORDER_RULE) return false;
     const existing = await this.events();
     const same = existing.find(
       (e) => e.night === event.night && e.issueKey === event.issueKey && e.attempt === event.attempt && e.source === event.source && e.verdict === event.verdict,
