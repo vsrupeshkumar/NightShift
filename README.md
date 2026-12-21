@@ -1,8 +1,38 @@
-# Night Shift
+# StillGone · Night Shift
 
-Night Shift is a crew of AI agents that looks after your code while you sleep. Before you go to bed, it reads the problems SonarQube has found in your repository, along with any small jobs you have left it in plain words. During the night it fixes what it safely can, checks every fix twice, and in the morning it hands you one short report. You read the report, look at the changes, and merge only the ones you like. Night Shift never merges anything by itself.
+**If your Git host went offline, would your next commit still contain the right changes?**
 
-It was built for the WeMakeDevs hackathon "Night Shift: Build AI agents that work while you sleep". Three tools do the heavy lifting. Omega runs the crew and writes down every step on disk, so the work survives a crash. Tirion is the coding agent that makes each change. SonarQube judges the quality of every change before a person ever sees it.
+StillGone rehearses recovery locally. It compares your branch and commit, staging area, working files, deletions and approved drafts with a fresh restore. A visually identical folder can still have the wrong content staged.
+
+![A StillGone comparison showing a staged price of 120 restored as 100, even though the visible files match](site/stillgone.png)
+
+## Try it in under a minute
+
+Use Node.js 22.18+ and Git. From this checkout run the following commands.
+
+```sh
+npm ci
+npm run lab
+```
+
+Open the private loopback link printed in the terminal. The lab runs three restores in disposable Git repositories. **Visible files** shows the staging mismatch. Choose **Layered restore** to compare the fix. Run all 16 cases, inspect the smallest failures under **Evidence**, or withhold one layer at a time. [See the mobile layout](docs/img/stillgone-mobile.png).
+
+| Command | Outcome |
+| --- | --- |
+| `npm run experiment` | Reproduce 48 restores across 16 synthetic workspaces |
+| `npm run recovery -- case --mask 15` | Replay the staged price, later edit, deletion and draft |
+| `npm run drill:crash` | Terminate an actual worker and verify that the first result survives |
+| `npm run recovery` | List capture, verify, restore and resume commands |
+
+**Before using real code, read the [recovery guide](docs/recovery.md).** A package includes all history reachable from HEAD and tracked changes in plaintext. Use trusted local inputs and store the package privately, outside the checkout. You need an authorized local copy. There is no remote account recovery or session import.
+
+The lab uses deterministic Omega tools. Its four crew commands run locally without model keys. The optional Night Shift maintenance workflow below uses Tirion and SonarQube separately. Your recovery package is never submitted to that workflow.
+
+## Night Shift maintenance
+
+Night Shift is a crew of AI agents that looks after your code while you sleep. Before you go to bed, it reads the problems SonarQube has found in your repository, along with any small jobs you have left it in plain words. During the night it fixes what it safely can, checks every fix twice, and in the morning it hands you one short report. You read the report, look at the changes, and merge only the ones you like. The default configuration leaves merging to a person. The legacy publish.autoMerge option can ask GitHub to merge after required checks pass.
+
+Three tools support this workflow. Omega runs the crew and writes down every step on disk, so the work survives a crash. Tirion is the coding agent that makes each change. SonarQube judges the quality of every change before a person ever sees it.
 
 ## The idea in one paragraph
 
@@ -34,7 +64,7 @@ While a night is running you can watch it in your browser. The control room show
 
 Night Shift is built so that a tired person in the morning can trust what they find.
 
-It never merges. Its pull requests start as drafts and are only marked ready after SonarQube's quality gate passes on that exact commit. Every fix has to pass two independent judges: your tests must be green before the fix and stay green after it, and then SonarQube must approve the change. A fix that breaks a test is thrown away before anything is pushed. If your main branch already has failing tests, the crew fixes nothing that night, because passing tests would prove nothing.
+By default its pull requests start as drafts and are only marked ready after SonarQube's quality gate passes on that exact commit. Every fix has to pass two independent judges: your tests must be green before the fix and stay green after it, and then SonarQube must approve the change. A fix that breaks a test is thrown away before anything is pushed. If your main branch already has failing tests, the crew fixes nothing that night, because passing tests would prove nothing.
 
 Fixes are kept small and in scope. By default a fix may change one file and at most forty lines. It may not touch tests, build settings, lock files, SonarQube settings or Night Shift's own configuration, unless the issue itself lives in that file.
 
@@ -78,7 +108,7 @@ Each night gets its own folder under `runs`, named after its date. Inside you wi
 
 Every change to this repository is checked automatically on GitHub. The checks run the type checker, the full test suite with coverage, including the automated pull-the-plug test, and the pull-the-plug demo itself. Once the SonarQube token is added as a repository secret, the checks also run a SonarQube Cloud analysis and fail if its quality gate fails.
 
-Until then, the code has been checked locally with SonarSource's own rules for JavaScript and TypeScript. They find no bugs, no vulnerabilities and no security hotspots, only some minor style notes about long functions and nested text templates. A duplicate-code scan finds no copied code in the source.
+The local recovery checks require no SonarQube account. A skipped cloud scan provides no gate verdict.
 
 To turn on the SonarQube gate, import the repository in SonarQube Cloud, check that the project key and organisation match, switch off SonarQube's automatic analysis so the analysis with test coverage is the one that counts, add the SonarQube token as a repository secret, and make the check required for the main branch.
 
@@ -94,4 +124,4 @@ Night Shift fixes the issues SonarQube reports on one branch and carries out Nig
 
 ## More reading
 
-The architecture, the demo script, the map of how this project meets the hackathon's judging criteria, and the security notes are all in the docs folder and the security file of this repository.
+The architecture, the demo script, the original design notes and the security notes are all in the docs folder and the security file of this repository.

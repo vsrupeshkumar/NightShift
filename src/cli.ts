@@ -49,6 +49,7 @@ Commands
   demo       Run a whole night in about a minute with no keys: a SonarQube simulator and a scripted Tirion
              stand-in work on the example project in examples/patient.
   doctor     Check tools, tokens and access before a real night.
+  recovery   Open StillGone or verify a workspace recovery (night-shift recovery --help)
   serve      Open the control room: a page on this machine that follows the night as the crew works it and takes
              Night Orders. It needs no network, and only this machine can reach it.
 
@@ -424,6 +425,15 @@ async function serveCommand(values: Values): Promise<number> {
 }
 
 export async function main(argv: readonly string[]): Promise<number> {
+  if (argv[0] === "recovery") {
+    try {
+      const { recovery } = await import("./recovery/cli.ts");
+      return await recovery(argv.slice(1));
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "Recovery stopped.");
+      return 1;
+    }
+  }
   let parsed: ReturnType<typeof parse>;
   try {
     parsed = parse(argv);

@@ -22,7 +22,8 @@ interface Answer {
 /** One request to the control room, with full control over the headers (fetch would not let a test set Host). */
 function call(port: number, path: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Answer> {
   return new Promise((done, fail) => {
-    const req = request({ host: "127.0.0.1", port, path, method: options.method ?? "GET", headers: options.headers }, (res) => {
+    // The test runs the crew and server in one process. A busy CLI can outlive a pooled socket's idle timeout.
+    const req = request({ agent: false, host: "127.0.0.1", port, path, method: options.method ?? "GET", headers: options.headers }, (res) => {
       const chunks: Buffer[] = [];
       res.on("data", (chunk: Buffer) => chunks.push(chunk));
       res.on("end", () => done({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
@@ -110,6 +111,11 @@ describe("the control room", () => {
     assert.doesNotMatch(open.body, /https?:\/\/|<script>|\son\w+=/, "no other origin, no inline script, no inline handlers");
     page = { ...signedIn, "Content-Type": "application/json", "X-Night-Shift-Token": token };
 
+    assert.equal((await call(room.port, "/api/recovery", { headers: host })).status, 401);
+    assert.equal((await call(room.port, "/recovery", { headers: signedIn })).status, 200);
+    assert.equal((await post("/api/recovery", { kind: "suite" }, { ...page, "X-Night-Shift-Token": "invalid" })).status, 403);
+    assert.equal((await post("/api/recovery", { kind: "case", mask: 16 })).status, 400);
+    assert.equal((await post("/api/recovery", { kind: "package", path: "/not-allowed" })).status, 409);
     const api = await call(room.port, "/api/state", { headers: host });
     assert.equal(api.status, 401);
     assert.match(JSON.parse(api.body).error, /Open the link night-shift serve printed/);

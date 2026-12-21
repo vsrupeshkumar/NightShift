@@ -9,3 +9,6 @@ nightshift.config.json
 .DS_Store
 .scannerwork/
 .live/
+
+# Private StillGone recovery receipts and work directories
+.stillgone/

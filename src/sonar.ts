@@ -245,6 +245,9 @@ export class SonarClient implements SonarApi {
         };
       }
     }
+    if (expectSha && !analyzedSha) {
+      return { state: "PENDING", analyzedSha, analyzedAt, conditions: [], detail: "SonarQube has not confirmed the analyzed commit yet." };
+    }
     const body = await this.get("/api/qualitygates/project_status", { projectKey: this.options.projectKey, ...this.targetParams(target) }, true);
     const status = body?.projectStatus as Json | undefined;
     if (!status) return { state: "PENDING", analyzedSha, analyzedAt, conditions: [], detail: "SonarQube has no quality gate result for it yet." };

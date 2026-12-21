@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Night Shift: an overnight crew for your code-quality chores</title>
-<meta name="description" content="Night Shift takes SonarQube issues overnight, fixes them with Tirion, checks every fix, and leaves a morning report. Progress is saved to disk, so a crash or a pulled plug only pauses it.">
+<title>StillGone · Git workspace recovery by Night Shift</title>
+<meta name="description" content="Rehearse a local Git restore and compare staged changes, working files, deletions and drafts.">
 <style>
 @font-face{font-family:"EB Garamond";src:url(fonts/eb-garamond.woff2) format("woff2");font-weight:400 800;font-display:swap}
 @font-face{font-family:Figtree;src:url(fonts/figtree.woff2) format("woff2");font-weight:300 900;font-display:swap}
@@ -42,20 +42,61 @@ ol.steps{padding-left:22px}ol.steps li{margin:6px 0}
 pre{margin:14px 0 0;padding:14px 16px;background:var(--ink);color:var(--paper);border-radius:var(--r);overflow:auto;font:400 13px/1.6 var(--mono)}
 footer{max-width:1080px;margin:64px auto 0;padding:22px;border-top:1.5px solid var(--ink);color:var(--dim);font-size:13.5px}
 .wordmark{font:400 clamp(64px,11vw,150px)/.9 var(--display);letter-spacing:-.05em;margin:40px 0 0;padding-bottom:24px;color:var(--ink)}
+#replay{margin-top:32px;padding:clamp(14px,3vw,30px);background:#111b20;color:#edf4f6;border-radius:10px}
+#replay fieldset{border:0;padding:0;display:flex;flex-wrap:wrap;gap:10px;margin:0 0 18px}
+#replay legend{font:500 12px var(--mono);color:#71e3bd;letter-spacing:1.5px;text-transform:uppercase;padding:0 0 12px}
+#replay label{cursor:pointer;display:flex;gap:5px;align-items:center;font-size:14px;padding:7px 10px;border:1px solid #43545e;border-radius:6px}
+#replay input{accent-color:#71e3bd}
+#replay button{background:#1e2d35;border:1px solid #405461;color:inherit;font:600 14px var(--ui);padding:11px 14px;border-radius:6px;cursor:pointer}
+#replay button[aria-pressed=true]{background:#71e3bd;color:#0c1919}
+#replay .pick{display:flex;gap:8px;flex-wrap:wrap}
+#replay table{width:100%;border-collapse:collapse;text-align:left;font-size:15px}
+#replay td,#replay th{border-bottom:1px solid #35464f;padding:8px 0}
+#replay td:nth-child(n+2){font:13px var(--mono)}
+#replay .diff{color:#ffc284}
+#replay a{color:#71e3bd}
+#replay small{color:#acbec7;font-size:13px}
+#conclusion{font-size:22px;letter-spacing:-.6px}
+@media(max-width:620px){.bar nav{margin:0;flex-wrap:wrap}.bar nav a{font-size:11px;padding:7px 8px}.bar{margin:8px}.wordmark{font-size:56px}}
 </style>
+<script defer src="example.js"></script>
 </head>
 <body>
-<p class="announce">WeMakeDevs Night Shift hackathon entry: Omega, Tirion and SonarQube, working while you sleep.</p>
+<p class="announce">Local Git rehearsals and overnight maintenance for developers.</p>
 <header class="bar"><span class="brand"><i class="mark"></i>Night Shift</span>
-<nav><a href="#how">How</a><a href="#crew">Crew</a><a href="report.html">Sample report</a><a href="#run">Run it</a></nav></header>
+<nav><a href="#lab">Recovery</a><a href="#how">How</a><a href="#crew">Crew</a><a href="report.html">Sample report</a><a href="#run">Run it</a></nav></header>
 <main>
-<p class="eyebrow">An overnight crew for code-quality chores</p>
-<h1>Go to bed with issues. Wake up to checked fixes.</h1>
+<p class="eyebrow">StillGone · Git recovery lab</p>
+<h1>Would your next commit be identical?</h1>
+<p class="lede">Your files can look perfect after a restore while Git has the wrong changes staged. Rehearse the restore locally, inspect the differences and keep a report.</p>
+<div class="cta"><a class="btn" href="#replay">Explore the results</a><a class="btn alt" href="#how">Explore the night crew</a></div>
+<section id="replay">
+<p id="loading">Opening the recorded sample. <a href="#lab">Run it locally</a> for a fresh comparison.</p>
+<div id="experiment" hidden>
+<fieldset><legend>Choose workspace changes</legend>
+<label><input type="checkbox" value="1" checked>Stage 120</label>
+<label><input type="checkbox" value="2" checked>Edit to 125</label>
+<label><input type="checkbox" value="4" checked>Delete a file</label>
+<label><input type="checkbox" value="8" checked>Add a draft</label></fieldset>
+<div class="pick"><button data-method="history">A · History only</button><button data-method="flat">B · Visible files</button><button data-method="layered">C · Layered restore</button></div>
+<p id="conclusion" role="status"></p>
+<table><thead><tr><th>Property</th><th>Source</th><th>Restore</th></tr></thead><tbody id="observed"></tbody></table>
+<p id="score"></p>
+<small id="origin"></small> <a href="cases.json">View all observations</a>
+</div></section>
+<figure><img src="stillgone.png" alt="A synthetic Git restore matches the visible price but changes the staged price from 120 to 100." width="1360" height="962">
+<figcaption>One synthetic case, three real Git restores. The price check passed while the staging area differed.</figcaption></figure>
+<h2 id="lab">Run the recovery lab</h2>
+<p>Use Node.js 22.18 or newer and Git. In the project checkout run these commands, then open the private local link. The demo needs no credentials.</p>
+<pre>npm ci
+npm run lab</pre>
+<p>Switch methods, replay a case and test the effect of losing a recovery layer. The demo runs locally with synthetic data.</p>
+<h2>Overnight maintenance</h2>
 <p class="lede">Night Shift reads your SonarQube issues and the plain-language Night Orders you leave it, fixes what it can
 with the Tirion coding agent, checks every fix with your tests and SonarQube, and leaves a morning report that says
 what changed, what it left alone, and why. Every step is saved to disk with Omega, so a crash, a reboot or a pulled
 plug only pauses the night.</p>
-<div class="cta"><a class="btn" href="report.html">Read a real morning report</a><a class="btn alt" href="#run">Run it on your code</a></div>
+<div class="cta"><a class="btn" href="report.html">See a sample report</a><a class="btn alt" href="#run">Run it on your code</a></div>
 <figure><img src="control-room.png" alt="The Night Shift control room during a demo night: phases, tally, the work table and the night log" width="2560" height="1800">
 <figcaption>The control room (<code>night-shift serve</code>), taken during a demo night. It runs on your machine, on 127.0.0.1, behind a key.</figcaption></figure>
 

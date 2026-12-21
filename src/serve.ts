@@ -18,6 +18,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { RecoveryDesk } from "./recovery/desk.ts";
 import type { NightShiftConfig } from "./config.ts";
 import { fontFaces, loadFonts } from "./fonts.ts";
 import { git } from "./git.ts";
@@ -299,6 +300,8 @@ function loadAssets(): Assets {
 }
 
 interface Context {
+  readonly desk: RecoveryDesk;
+  readonly labOnly: boolean;
   readonly config: NightShiftConfig;
   readonly key: string;
   /** What the page sends back with every change, from its meta tag. */
@@ -340,10 +343,11 @@ function home(req: IncomingMessage, ctx: Context, url: URL): Reply {
       status: 303,
       type: TEXT,
       body: "Signed in. On to the control room.\n",
-      headers: { Location: "/", "Set-Cookie": `${COOKIE}=${ctx.key}; HttpOnly; SameSite=Strict; Path=/` },
+      headers: { Location: ctx.labOnly ? "/recovery" : "/", "Set-Cookie": `${COOKIE}=${ctx.key}; HttpOnly; SameSite=Strict; Path=/` },
     };
   }
   if (!signedIn(req, ctx)) return locked(ctx, false);
+  if (ctx.labOnly) return { ...text(303, "Recovery lab"), headers: { Location: "/recovery" } };
   return { status: 200, type: HTML, body: ctx.assets.page.replace("__TOKEN__", ctx.token), headers: { "Content-Security-Policy": PAGE_CSP } };
 }
 
@@ -442,7 +446,34 @@ interface Route {
 
 const READ = ["GET", "HEAD"] as const;
 
+async function postRecovery(req: IncomingMessage, ctx: Context): Promise<Reply> {
+  const body = await bodyObject(req);
+  if ("reply" in body) return body.reply;
+  const { kind, mask = 15 } = body.value;
+  if (kind === "stop") {
+    ctx.desk.stop();
+    return json(202, ctx.desk.view());
+  }
+  if ((kind !== "case" && kind !== "suite" && kind !== "omissions" && kind !== "package" && kind !== "resume") ||
+      typeof mask !== "number" || !Number.isInteger(mask) || mask < 0 || mask > 15) return json(400, { error: "Unknown experiment or case." });
+  try {
+    return json(202, ctx.desk.start(kind, mask));
+  } catch (error) {
+    return json(409, { error: errorMessage(error) });
+  }
+}
+
 const ROUTES: readonly Route[] = [
+  { path: /^\/recovery$/, methods: READ, access: "read", handle: (_req, ctx) => ({
+    status: 200, type: HTML, headers: { "Content-Security-Policy": PAGE_CSP },
+    body: readFileSync(join(ASSETS, "lab.html"), "utf8").replace("__TOKEN__", ctx.token).replace("__ROOM__", ctx.labOnly ? "hidden" : ""),
+  }) },
+  { path: /^\/lab\.(js|css)$/, methods: READ, access: "read", handle: (_req, ctx, _url, m) => ({
+    status: 200, type: m[1] === "js" ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8",
+    body: m[1] === "js" ? readFileSync(join(ASSETS, "lab.js"), "utf8") : fontFaces("served", ctx.assets.fonts) + readFileSync(join(ASSETS, "lab.css"), "utf8"),
+  }) },
+  { path: /^\/api\/recovery$/, methods: ["GET", "POST"], access: "read", handle: (req, ctx) =>
+    req.method === "GET" ? json(200, ctx.desk.view()) : writeRefusal(req, ctx) ?? postRecovery(req, ctx) },
   { path: /^\/$/, methods: READ, access: "open", handle: home },
   { path: /^\/app\.(js|css)$/, methods: READ, access: "open", handle: (_req, ctx, _url, m) => asset(ctx, m[1]) },
   { path: /^\/fonts\/([\w-]+\.woff2)$/, methods: READ, access: "open", handle: (_req, ctx, _url, m) => font(ctx, m[1] ?? "") },
@@ -471,6 +502,8 @@ async function dispatch(req: IncomingMessage, ctx: Context): Promise<Reply> {
   // A page elsewhere that points its own name at 127.0.0.1 (DNS rebinding) still sends its own name as the Host.
   if (!ctx.hosts.has(req.headers.host ?? "")) return text(421, "This control room answers only at 127.0.0.1 and localhost, on its own port.");
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
+  if (ctx.labOnly && url.pathname.startsWith("/api/") && url.pathname !== "/api/recovery") return text(404, "Recovery lab only.");
+  if (ctx.labOnly && /^\/(report|receipts|log)/.test(url.pathname)) return text(404, "Recovery lab only.");
   for (const route of ROUTES) {
     const match = route.path.exec(url.pathname);
     if (!match) continue;
@@ -502,6 +535,8 @@ export interface ControlRoom {
 }
 
 export interface ControlRoomOptions {
+  readonly desk?: RecoveryDesk;
+  readonly labOnly?: boolean;
   readonly config: NightShiftConfig;
   /** Default 4747; 0 picks any free port. */
   readonly port?: number;
@@ -515,6 +550,8 @@ export async function startControlRoom(options: ControlRoomOptions): Promise<Con
   let listed: { readonly at: number; readonly files: Promise<string[]> } | null = null;
   const ctx: Context = {
     config: options.config,
+    desk: options.desk ?? new RecoveryDesk(join(options.config.stateDir, "recovery")),
+    labOnly: options.labOnly ?? false,
     key,
     token: createHash("sha256").update(`night-shift order token:${key}`).digest("base64url"),
     hosts: new Set(),
@@ -551,6 +588,7 @@ export async function startControlRoom(options: ControlRoomOptions): Promise<Con
     port,
     close: () =>
       new Promise<void>((resolve) => {
+        ctx.desk.stop();
         server.close(() => resolve());
         // The page polls over keep-alive connections; closing waits for none of them.
         server.closeAllConnections();

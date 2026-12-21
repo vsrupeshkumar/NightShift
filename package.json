@@ -1,7 +1,7 @@
 {
   "name": "night-shift",
   "version": "1.0.0",
-  "description": "An Omega agent crew that pays down SonarQube tech debt overnight. Tirion writes every fix, SonarQube judges it, nothing merges on a red gate, and the morning handover tells you the truth.",
+  "description": "Rehearse Git workspace recovery with StillGone and run overnight maintenance with Omega, Tirion and SonarQube.",
   "license": "MIT",
   "type": "module",
   "private": true,
@@ -9,6 +9,10 @@
     "node": ">=22.18.0"
   },
   "scripts": {
+    "lab": "node src/cli.ts recovery lab",
+    "recovery": "node src/cli.ts recovery",
+    "experiment": "node src/cli.ts recovery suite",
+    "drill:crash": "node src/cli.ts recovery drill",
     "nightshift": "node src/cli.ts",
     "start": "node src/cli.ts start",
     "plan": "node src/cli.ts plan",
@@ -20,10 +24,10 @@
     "demo:cable": "node src/cli.ts demo --cut-the-cable",
     "doctor": "node src/cli.ts doctor",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --test-reporter=spec \"test/**/*.test.ts\"",
+    "test": "node --test --test-concurrency=2 --test-reporter=spec \"test/**/*.test.ts\"",
     "test:browser": "node --test --test-reporter=spec \"test/browser/**/*.e2e.ts\"",
     "precoverage": "node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\"",
-    "coverage": "node --test --experimental-test-coverage --test-coverage-include=\"src/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"test/**/*.test.ts\"",
+    "coverage": "node --test --test-concurrency=2 --experimental-test-coverage --test-coverage-include=\"src/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"test/**/*.test.ts\"",
     "check": "npm run typecheck && npm test"
   },
   "dependencies": {
