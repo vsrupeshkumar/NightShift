@@ -120,6 +120,12 @@ Besides SonarQube issues, you can leave the crew a small job in plain words, suc
 
 ## The control room
 
+**Compare shift policies.** Run `npm run demo -- --serve`, open the private link and wait for the shift to finish. The A/B replay panel compares the recorded shift (A) with a one-attempt limit (B). Adjust risk points and attempts per item, or choose **Keep all ready fixes** to find the fewest recorded attempts that retain every ready result. Ties favor a lower budget and then a lower attempt limit. **Reset** restores the recorded work limits.
+
+The panel tries every integer budget from one through the risk used and every cap through the largest observed attempt count. It keeps the original dispatch order, skips items that no longer fit and counts a ready fix only when all its attempts fit. Large shifts keep manual comparison available when the full sweep would exceed 200,000 estimated item and attempt visits. **Save comparison** downloads the two policies, affected item labels and the sweep results as JSON. Treat the file as private.
+
+This is a retrospective comparison on the same selected work. It cannot estimate new fixes, reassignment of saved time or how a different attempt would turn out. Recorded Tirion seconds exclude tests and waiting. The controls never change the crew’s configuration.
+
 Use **Pause log** to hold the current lines while the rest of the dashboard keeps updating. Search the most recent 40 events by crew member, event type or message, or choose **Warnings and failures** to narrow the list. **Resume log** jumps to the latest window. The full history stays in the run’s `events.jsonl`.
 
 While a night is running you can watch it in your browser. The control room shows which phase the crew is in, how many fixes are ready for review, what is waiting, what needs a person, every item of tonight's work with its status and receipt, and a live log. It also lets you leave Night Orders. It runs only on your own machine and is locked behind a key, so nobody else on your network can open it. It works fully offline, including its fonts.

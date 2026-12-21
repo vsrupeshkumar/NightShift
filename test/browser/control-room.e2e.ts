@@ -7,7 +7,7 @@
  * folder to keep a screenshot of the page before, during and after the night.
  */
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -108,6 +108,35 @@ test("a person opens the link, leaves a Night Order, and watches the night throu
   assert.ok(kpis.includes("Crew off shift no restarts"), kpis.join(" / "));
   assert.match(await page.textContent("#orders li .state"), /^shipped \(night \S+, branch night-shift\/\S+\/order-1\)/);
   assert.equal(await page.$$eval("#orders button", (b: unknown[]) => b.length), 0, "an order the crew took on cannot be taken back");
+
+  await page.waitForSelector("#replay");
+  assert.match(await page.textContent("#replay-a"), /4 ready/);
+  assert.match(await page.textContent("#replay-summary"), /ready fix.*lost/);
+  if (shots) await page.locator("#replay").screenshot({ path: join(shots, "comparison.png") });
+  await page.locator("#sweep button").first().click();
+  assert.match(await page.textContent("#replay-b"), /0 ready/);
+  await page.click("#replay-best");
+  assert.match(await page.textContent("#replay-b"), /4 ready/);
+  await page.locator("#risk-limit").press("Home");
+  assert.match(await page.textContent("#replay-summary"), /lost/);
+  const download = page.waitForEvent("download");
+  await page.click("#replay-save");
+  const comparison = JSON.parse(readFileSync(await (await download).path(), "utf8"));
+  assert.equal(comparison.baseline.ready, 4);
+  assert.equal(comparison.candidate.budget, 1);
+  assert.equal(comparison.simulated, true);
+  assert.equal(comparison.policies.length, 28);
+  for (const policy of comparison.policies) {
+    assert.ok(policy.risk <= policy.budget);
+    assert.ok(policy.ready <= comparison.baseline.ready);
+    assert.ok(policy.attempts <= comparison.baseline.attempts);
+  }
+  await page.click("#replay-reset");
+  assert.match(await page.textContent("#replay-summary"), /same attempt count/);
+  await page.setViewportSize({ width: 375, height: 812 });
+  if (shots) await page.locator("#replay").screenshot({ path: join(shots, "comparison-mobile.png") });
+  assert.ok(await page.locator("#replay").evaluate((panel: any) => panel.scrollWidth <= panel.clientWidth));
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   const entries = page.locator("#log li");
   const total = await entries.count();

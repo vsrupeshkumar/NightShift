@@ -39,6 +39,33 @@
     <li data-phase="done"><b>Done</b><span>The report is ready</span></li>
   </ol>
   <section class="kpis" id="kpis" aria-label="The night at a glance"></section>
+  <section class="panel replay" id="replay" aria-labelledby="replay-title" hidden>
+    <div class="replay-head">
+      <div><strong class="replay-tag" id="replay-tag"></strong>
+        <h2 id="replay-title">What if we changed the limits?</h2>
+      </div>
+      <button type="button" class="quiet" id="replay-save">Save comparison ↓</button>
+    </div>
+    <div class="replay-grid">
+      <div class="replay-controls">
+        <label for="risk-limit">Risk budget <output id="risk-value" for="risk-limit"></output></label>
+        <input id="risk-limit" type="range" min="1">
+        <label for="try-limit">Attempts per item <output id="try-value" for="try-limit"></output></label>
+        <input id="try-limit" type="range" min="1">
+        <div class="replay-actions">
+          <button type="button" class="quiet" id="replay-best">Keep all ready fixes</button>
+          <button type="button" class="quiet" id="replay-reset">Reset</button>
+        </div>
+      </div>
+      <div id="replay-a" class="variant"></div>
+      <div id="replay-b" class="variant"></div>
+    </div>
+    <p id="sweep-note"></p>
+    <div class="replay-actions" id="sweep" role="group" aria-label="Fewest attempts for each ready count"></div>
+    <p id="replay-summary" role="status"></p>
+    <details><summary id="replay-detail"></summary><ul id="replay-list"></ul></details>
+    <p class="meta">Historical replay only. B checks selected items in dispatch order, skipping those that exceed the remaining budget. A ready fix counts only if its final attempt fits. Time covers recorded Tirion calls only. No new work is predicted or launched.</p>
+  </section>
   <div class="columns">
     <section class="panel" id="work" aria-labelledby="work-title">
       <h2 id="work-title">Tonight's work</h2>

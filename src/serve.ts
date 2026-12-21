@@ -73,6 +73,8 @@ export interface ItemView {
   readonly status: string;
   readonly statusText: string;
   readonly attempts: number;
+  readonly risk: number;
+  readonly attemptSeconds: readonly (number | null)[];
   readonly note: string;
   /** A pull request, with its link; or the local branch the fix is on, in publish mode local. */
   readonly pr: { readonly label: string; readonly url: string | null; readonly branch: string } | null;
@@ -192,6 +194,8 @@ function itemView(item: NightItem, paths: NightPaths): ItemView {
     status: item.status,
     statusText: statusWord(item.status),
     attempts: item.attempts.length,
+    risk: item.risk,
+    attemptSeconds: item.attempts.map((attempt) => attempt.outcome?.tirion.seconds ?? null),
     note: item.note,
     pr: prView(item.pr),
     gate: item.gate?.state ?? null,

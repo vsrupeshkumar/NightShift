@@ -296,10 +296,131 @@ function renderLinks(night) {
   byId("nav-report").hidden = !night?.report;
 }
 
+// Replay only the recorded prefix of each selected item's attempts.
+function replayPolicy(items, budget, cap) {
+  const result = { budget, cap, risk: 0, ready: 0, attempts: 0, seconds: 0, unknown: 0, changes: [] };
+  for (const item of items) {
+    const fits = result.risk + item.risk <= budget;
+    const tries = fits ? Math.min(cap, item.attempts) : 0;
+    if (fits) result.risk += item.risk;
+    result.attempts += tries;
+    for (let i = 0; i < tries; i++) {
+      const seconds = item.attemptSeconds[i];
+      if (Number.isFinite(seconds)) result.seconds += seconds;
+      else result.unknown++;
+    }
+    const ready = READY.includes(item.status);
+    if (fits && tries === item.attempts) {
+      if (ready && tries > 0) result.ready++;
+    } else {
+      result.changes.push({ label: item.label, ready, reason: fits ? "attempt limit" : "risk budget" });
+    }
+  }
+  return result;
+}
+
+function renderVariant(id, title, result, total) {
+  const meter = el("meter");
+  meter.max = total;
+  meter.value = result.ready;
+  meter.setAttribute("aria-label", "Ready fixes retained");
+  const row = (label, value) => {
+    const line = el("p");
+    line.append(el("span", "", label), el("b", "", value));
+    return line;
+  };
+  byId(id).replaceChildren(el("b", "", title), el("strong", "", result.ready + " ready"), meter,
+    row("Risk used", result.risk), row("Attempts", result.attempts),
+    row("Tirion time", Math.round(result.seconds) + (result.unknown ? " s + unknown" : " s")));
+}
+
+function setupReplay(night) {
+  const items = night?.items ?? [];
+  const panel = byId("replay");
+  panel.hidden = night?.phase !== "done" || !items.some((item) => item.attempts);
+  if (panel.hidden) return;
+
+  const risk = byId("risk-limit");
+  const tries = byId("try-limit");
+  const total = items.reduce((sum, item) => sum + item.risk, 0);
+  const maximum = items.reduce((max, item) => Math.max(max, item.attempts), 1);
+  const baseline = replayPolicy(items, total, maximum);
+  risk.max = String(total);
+  tries.max = String(maximum);
+  tries.disabled = maximum === 1;
+  byId("replay-tag").textContent = (night.simulated ? "DEMO" : "RECORDED") + " / A/B REPLAY";
+  renderVariant("replay-a", "A · Recorded", baseline, items.length);
+
+  let candidate;
+  function update() {
+    candidate = replayPolicy(items, risk.valueAsNumber, tries.valueAsNumber);
+    byId("risk-value").textContent = risk.value + " / " + total;
+    byId("try-value").textContent = tries.value;
+    renderVariant("replay-b", "B · Replay", candidate, items.length);
+    const lost = baseline.ready - candidate.ready;
+    const saved = baseline.attempts - candidate.attempts;
+    byId("replay-summary").textContent = (lost ? plural(lost, "ready fix", "ready fixes") + " lost" : "Same ready count")
+      + " · " + (saved ? plural(saved, "attempt") + " removed" : "same attempt count");
+    byId("replay-detail").textContent = plural(candidate.changes.length, "item") + " affected";
+    byId("replay-list").replaceChildren(...candidate.changes.map((entry) =>
+      el("li", "", entry.label + " — " + entry.reason + (entry.ready ? " (ready fix lost)" : ""))));
+    byId("replay-detail").parentElement.hidden = !candidate.changes.length;
+  }
+  function select(budget, cap) {
+    risk.value = String(budget);
+    tries.value = String(cap);
+    update();
+  }
+  risk.oninput = tries.oninput = update;
+  byId("replay-reset").onclick = () => select(total, maximum);
+  // Skipping an expensive item may make room for several later fixes. Sweep every
+  // combination instead of assuming a higher budget always improves the result.
+  const policies = [];
+  const winners = new Map();
+  const sweep = byId("sweep");
+  sweep.replaceChildren();
+  const cost = total * maximum * (items.length + baseline.attempts);
+  if (cost <= 200000) {
+    for (let budget = 1; budget <= total; budget++) {
+      for (let cap = 1; cap <= maximum; cap++) {
+        const { ready, risk, attempts, seconds, unknown } = replayPolicy(items, budget, cap);
+        const policy = { budget, cap, ready, risk, attempts, seconds, unknown };
+        policies.push(policy);
+        const previous = winners.get(ready);
+        if (!previous || attempts < previous.attempts) winners.set(ready, policy);
+      }
+    }
+  }
+  byId("sweep-note").textContent = policies.length
+    ? plural(policies.length, "policy", "policies") + " tested · Fewest attempts for each ready count, then lowest budget"
+    : "Large shift · Use the sliders to compare individual policies.";
+  for (const [ready, policy] of [...winners].sort(([a], [b]) => a - b)) {
+    const button = el("button", "quiet", ready + " ready · " + plural(policy.attempts, "attempt"));
+    button.type = "button";
+    button.onclick = () => select(policy.budget, policy.cap);
+    sweep.append(button);
+  }
+  const best = byId("replay-best");
+  const winner = winners.get(baseline.ready);
+  best.hidden = !baseline.ready || !winner;
+  best.onclick = () => select(winner.budget, winner.cap);
+  byId("replay-save").onclick = () => {
+    const data = { kind: "historical-replay", night: night.id, simulated: night.simulated, baseline, candidate, policies };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+    const anchor = el("a");
+    anchor.href = url;
+    anchor.download = "night-shift-" + night.id + "-replay.json";
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  select(total, 1);
+}
+
 function render(state) {
   renderHeader(state);
   renderKpis(state);
   const night = state.night;
+  if (changed("replay", night && [night.id, night.phase, night.items])) setupReplay(night);
   if (changed("work", night && { items: night.items, plan: night.plan })) renderWork(night);
   if (changed("orders", state.orders)) renderOrders(state.orders);
   if (changed("log", state.events)) {
