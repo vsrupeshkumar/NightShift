@@ -4,7 +4,9 @@
 
 ![Guard rehearsing a selective rollback](docs/img/guard.png)
 
-**Undo just one statement.** [Compare statement, function and checkpoint rollback](docs/causal.md) on JavaScript and TypeScript, rehearse storage loss and update encrypted backups incrementally. Run `npm run drill:causal` after installing dependencies.
+**Undo just one statement.** [Compare statement, function and checkpoint rollback](docs/causal.md) in [12 supported languages](docs/languages.md), rehearse storage loss and update encrypted backups incrementally. Run `npm run drill:causal` after installing dependencies.
+
+[Open a GitHub file in Guard](extension/README.md) · [Release snapshot tests](docs/languages.md#release-snapshot-tests) · [Night Shift evidence](docs/judging-map.md)
 
 ### Try the three-agent example
 

@@ -3,6 +3,25 @@
 Where to find each part of the hackathon brief in this repository, and its status as of this commit. "Not done"
 means something that cannot be finished from inside the repository, such as a real overnight run or a video.
 
+## Submission checklist
+
+[Official Night Shift rules](https://www.wemakedevs.org/hackathons/nightshift/rules) · [Schedule](https://www.wemakedevs.org/hackathons/nightshift/schedule)
+
+- Confirm the repository is public, licensed and eligible under the event dates. Verify actual Tirion development and Omega execution.
+- Link the real SonarQube project and the event gate result on main. A local test run cannot establish gate status.
+- Preserve at least six hours of unattended operation in the run log, including evidence of recovery if the supervisor restarts a worker. Check for private data before sharing.
+- Submit a video of at most three minutes and the feedback form by December 23, 2026 at 11:59 PM IST. Capture real activity. The fixture scripts in this repository are for local regression testing.
+
+### Suggested recording order
+
+| Time | Live evidence |
+| --- | --- |
+| 0–35 s | Show the developer chore and Tirion building or revising the agent. |
+| 35–80 s | Show Omega running the crew and the actual timestamped log. |
+| 80–125 s | Interrupt a worker. Show resumption from the last completed step and compare the ledger before and after. |
+| 125–155 s | On a protected workspace show one rollback, the later work preserved and a project-level check. |
+| 155–175 s | Show the morning report, six-hour log interval and the event gate on main. |
+
 ## Requirements
 
 | Requirement | Where | Status |

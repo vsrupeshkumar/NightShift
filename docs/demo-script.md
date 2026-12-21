@@ -1,3 +1,5 @@
+> **Local rehearsal only.** This older script uses simulated services. The [event rules](https://www.wemakedevs.org/hackathons/nightshift/rules) require genuine footage. Record the live Tirion and Omega workflow, the real interruption and restart, and the actual SonarQube result. Use [the submission checklist](judging-map.md) to distinguish real evidence from fixture output.
+
 # Demo video script (under 3 minutes)
 
 Record a terminal and a browser side by side. Everything below runs from a fresh clone with `npm ci` done. Say on

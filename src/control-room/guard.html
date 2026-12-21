@@ -42,10 +42,10 @@
       <div id="scope" hidden>
         <label>Remove <select id="depth"><option value="all">Whole checkpoint</option><option value="function">One function</option><option value="statement">One statement</option></select></label>
         <div id="syntax" hidden>
-          <label>JS or TS file<input id="source" placeholder="src/cart.ts" autocomplete="off"></label>
+          <label>Source file<input id="source" placeholder="src/cart.ts" autocomplete="off"></label>
           <label>Function or method<input id="symbol" placeholder="Cart.sum" autocomplete="off"></label>
           <label id="ordinal">Statement number<input id="statement" type="number" min="1" step="1" value="1"></label>
-          <p class="caption">Select one checkpoint. Count direct statements inside the function from 1, after the edit. Ambiguous matches stop the replay.</p>
+          <p class="caption">Select one checkpoint. Use JS, TS, Python, Java, C, C++, C#, Go, Rust, OCaml, Ruby or PHP. Count direct statements inside the function from 1, after the edit. Ambiguous matches stop the replay.</p>
         </div>
       </div>
       <div id="prompt"></div>

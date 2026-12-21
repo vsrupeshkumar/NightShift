@@ -1,3 +1,4 @@
+import { checkDependencies, grammar, identifySyntax, projectSyntax, references } from "./structural.ts";
 import { createRequire } from "node:module";
 import type ts from "typescript";
 import { safePath } from "../recovery/git.ts";
@@ -5,14 +6,15 @@ import { safePath } from "../recovery/git.ts";
 const load = createRequire(import.meta.url);
 export type Target = { path: string; symbol: string; statement?: number };
 type Unit = { node: ts.Node; body: ts.Block; name: string };
-type Change = { key: string; before: string; after: string; names: string[]; line: number };
+export type Change = { key: string; before: string; after: string; names: string[]; line: number };
 const supported = /\.[cm]?[jt]sx?$/i;
 
+export const isSource = (path: string) => supported.test(path) || !!grammar(path);
 export function validateTarget(t: Target) {
-  if (safePath(t.path) !== t.path || !supported.test(t.path) ||
+  if (safePath(t.path) !== t.path || !isSource(t.path) ||
       !/^[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)?$/.test(t.symbol) ||
       (t.statement !== undefined && (!Number.isSafeInteger(t.statement) || t.statement < 1))) {
-    throw new Error("Choose a JS/TS path, function or Class.method and optional positive statement number.");
+    throw new Error("Choose a supported source path, function or Class.method and optional positive statement number.");
   }
 }
 
@@ -78,6 +80,7 @@ function parse(path: string, data: Buffer) {
 // Restrict byte replacement to the selected AST range. Trivia and all other edits remain intact.
 export function identify(target: Target, before: Buffer, after: Buffer): Change | null {
   validateTarget(target);
+  if (grammar(target.path)) return identifySyntax(target, before, after);
   const a = parse(target.path, before), b = parse(target.path, after);
   const left = a.unit(target.symbol), right = b.unit(target.symbol);
   if (left.node.getText() === right.node.getText()) return null;
@@ -99,6 +102,7 @@ export function identify(target: Target, before: Buffer, after: Buffer): Change 
 
 // Propagate possible data dependencies through unchanged local bindings. Stop on changed readers.
 export function project(target: Target, change: Change, prior: Buffer, next: Buffer, later: boolean) {
+  if (grammar(target.path)) return projectSyntax(target, change, prior, next, later);
   const b = parse(target.path, next), unit = b.unit(target.symbol);
   const selected = change.key ? b.select(unit, change.key) : unit.node;
   if (selected.getText() !== change.after) throw new Error("A later edit overlaps the selected syntax.");
@@ -107,20 +111,13 @@ export function project(target: Target, change: Change, prior: Buffer, next: Buf
     if (change.key && b.file.text.slice(unit.node.getStart(), unit.body.getStart()) !== a.file.text.slice(old.node.getStart(), old.body.getStart())) {
       throw new Error("The function signature changed after this edit.");
     }
-    const names = new Set(change.names);
-    const rows = unit.body.statements.map(node => ({ node, reads: b.identifiers(node), writes: b.binding(node) }));
-    for (const row of rows) {
-      if (row.writes && [...row.reads].some(n => names.has(n))) names.add(row.writes);
-    }
-    const surviving = new Map<string, number>();
-    for (const node of old.body.statements) surviving.set(node.getText(), (surviving.get(node.getText()) ?? 0) + 1);
-    for (const { node, reads } of rows) {
-      const text = node.getText(), count = surviving.get(text) ?? 0;
-      if (count) { surviving.set(text, count - 1); continue; }
-      const dep = [...reads].find(n => names.has(n));
-      if (dep) throw new Error("Changed statement may depend on " + dep + " at line " +
-        (b.file.getLineAndCharacterOfPosition(node.getStart()).line + 1) + ".");
-    }
+    const describe = (src: typeof a, u: Unit) => u.body.statements.map(node => ({
+      writes: src.binding(node) ?? "", reads: [...src.identifiers(node)], text: node.getText(),
+      line: src.file.getLineAndCharacterOfPosition(node.getStart()).line + 1,
+    }));
+    checkDependencies(describe(a, old), describe(b, unit), change.names);
+    const rest = (src: typeof a, u: Unit) => src.file.text.slice(0,u.node.getStart()) + "\n" + src.file.text.slice(u.node.end);
+    if (references(change.names[0]!, rest(a,old), rest(b,unit))) throw new Error("Changed code references the selected function.");
     const outside = (src: typeof a, u: Unit) => src.file.statements.filter(s => !(s.pos <= u.node.pos && s.end >= u.node.end));
     const existing = new Set(outside(a, old).map(n => n.getText()));
     for (const s of outside(b, unit)) if (!existing.has(s.getText()) && b.identifiers(s).has(change.names[0]!)) {
@@ -136,6 +133,9 @@ export function project(target: Target, change: Change, prior: Buffer, next: Buf
 }
 
 export function changedCaller(target: Target, path: string, before: Buffer | undefined, after: Buffer) {
+  if (!isSource(path)) return false;
+  if (after.length > 1048576 || (before?.length ?? 0) > 1048576) throw new Error("Changed source exceeds analysis limit.");
+  if (references(target.symbol.split(".").at(-1)!, before?.toString() ?? "", after.toString())) return true;
   if (!supported.test(path)) return false;
   const name = target.symbol.split(".").at(-1)!;
   const b = parse(path, after);

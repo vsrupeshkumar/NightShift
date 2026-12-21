@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "StillGone for GitHub",
+  "version": "1.0.0",
+  "description": "Send a GitHub file path and optional function name to your paired local StillGone rehearsal.",
+  "permissions": ["storage"],
+  "minimum_chrome_version": "106",
+  "background": { "service_worker": "bridge.js" },
+  "content_scripts": [
+    { "matches": ["https://github.com/*"], "js": ["github.js"] },
+    { "matches": ["http://127.0.0.1/guard"], "js": ["local.js"] }
+  ]
+}
