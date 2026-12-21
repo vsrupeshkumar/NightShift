@@ -77,6 +77,9 @@ describe("SonarQube client", () => {
     const sonar = client(server.url);
     const target = { kind: "branch" as const, name: "night-shift/x" };
     assert.equal((await sonar.gate(target, "abc1234")).state, "PENDING");
+    branches = [{ name: "night-shift/x", analysisDate: "2026-12-17T01:00:00+0000" }];
+    assert.equal((await sonar.gate(target, "abc1234")).state, "PENDING", "an absent SHA cannot authorize a change");
+    assert.equal((await sonar.gate({ kind: "main" }, "abc1234")).state, "PENDING");
     branches = [{ name: "night-shift/x", analysisDate: "2026-12-17T01:00:00+0000", commit: { sha: "0000000def" } }];
     const stale = await sonar.gate(target, "abc1234");
     assert.equal(stale.state, "PENDING");
@@ -100,7 +103,8 @@ describe("the demo's SonarQube simulator", () => {
   test("finds issues only in a branch's added lines, and fails the gate on them", async () => {
     const files = { "src/a.js": "export const a = 1;\n" };
     const { dir } = await makeRepo(files);
-    const sim = await startSonarSimulator({ repo: dir, projectKey: "patient", baseBranch: "main", issuesFile: FIXTURE, analysisDelayMs: 50 });
+    let clock = Date.now();
+    const sim = await startSonarSimulator({ repo: dir, projectKey: "patient", baseBranch: "main", issuesFile: FIXTURE, analysisDelayMs: 50, now: () => clock });
     after(() => sim.close());
     const sonar = new SonarClient({ url: sim.url, projectKey: "patient", organization: null, token: null, retries: 0 });
     assert.equal((await sonar.openIssues({ kind: "main" })).length, 7);
@@ -115,7 +119,7 @@ describe("the demo's SonarQube simulator", () => {
     const sha = (await git(dir, ["rev-parse", "HEAD"])).stdout.trim();
     const target = { kind: "branch" as const, name: "night-shift/n/S1-x" };
     assert.equal((await sonar.gate(target, sha)).state, "PENDING", "the analysis takes a moment");
-    await new Promise((done) => setTimeout(done, 120));
+    clock += 120;
     const gate = await sonar.gate(target, sha);
     assert.equal(gate.state, "ERROR");
     const found = await sonar.openIssues(target, { newCodeOnly: true });

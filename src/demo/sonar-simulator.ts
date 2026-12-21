@@ -17,6 +17,8 @@ export interface SimulatorOptions {
   readonly issuesFile: string;
   /** How long an analysis of a new branch tip takes. */
   readonly analysisDelayMs: number;
+  /** Test clock for deterministic analysis completion on slow machines. */
+  readonly now?: () => number;
   /** Branches the simulator analyzes. */
   readonly branchPrefix?: string;
   /**
@@ -176,7 +178,8 @@ export async function startSonarSimulator(options: SimulatorOptions): Promise<Si
   }));
   const analyses = new Map<string, Analysis>();
   const requests = new Map<string, number>();
-  const mainAnalyzedAt = new Date(Date.now() - 3_600_000).toISOString();
+  const now = options.now ?? Date.now;
+  const mainAnalyzedAt = new Date(now() - 3_600_000).toISOString();
 
   async function analyze(entry: Analysis): Promise<void> {
     const diff = await git(options.repo, ["diff", "--unified=0", "--no-color", "--no-ext-diff", `${options.baseBranch}...${entry.sha}`], { allowFail: true });
@@ -200,7 +203,7 @@ export async function startSonarSimulator(options: SimulatorOptions): Promise<Si
       }
     }
     entry.issues = found;
-    entry.analyzedAt = new Date(Math.max(Date.now(), entry.seenAt + options.analysisDelayMs)).toISOString();
+    entry.analyzedAt = new Date(Math.max(now(), entry.seenAt + options.analysisDelayMs)).toISOString();
   }
 
   /** Notices new branch tips, as SonarQube notices a push, and starts their analysis. */
@@ -211,14 +214,14 @@ export async function startSonarSimulator(options: SimulatorOptions): Promise<Si
       if (!name || !sha) continue;
       const known = analyses.get(name);
       if (known?.sha === sha) continue;
-      const entry: Analysis = { sha, seenAt: Date.now(), issues: null, analyzedAt: null };
+      const entry: Analysis = { sha, seenAt: now(), issues: null, analyzedAt: null };
       analyses.set(name, entry);
       await analyze(entry);
     }
   }
 
   const ready = (entry: Analysis | undefined): entry is Analysis & { issues: Detected[] } =>
-    Boolean(entry && entry.issues && Date.now() >= entry.seenAt + options.analysisDelayMs);
+    Boolean(entry && entry.issues && now() >= entry.seenAt + options.analysisDelayMs);
 
   const pullRequestBranch = (key: string): string | undefined => {
     for (const [k, branch] of options.pullRequests?.() ?? []) if (k === key) return branch;

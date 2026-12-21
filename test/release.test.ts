@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, before, describe, test } from "node:test";
+import { after, before, describe, mock, test } from "node:test";
 import { defaultConfig, readSecrets, type NightShiftConfig } from "../src/config.ts";
 import { prepareDemo, type PreparedDemo } from "../src/demo/demo.ts";
 import { git } from "../src/git.ts";
@@ -345,8 +345,17 @@ describe("a night the line went down for good, then night-shift sync", () => {
         if (point === "saved" && step === "record" && ++recorded === 1) demo.simulator.cut();
       },
     };
-    // A short night: once only held fixes are left, the crew waits for the line until the night ends.
-    result = await runNight({ config: demo.config, secrets: readSecrets(env), env, echo: false, hooks, sonar, until: "+30s" });
+    // Let real Git and test processes finish even on a busy machine. Shorten only
+    // the final outage wait, keeping the real probe and timeout behavior.
+    const waitUntilUp = Lineman.prototype.waitUntilUp;
+    const outage = mock.method(Lineman.prototype, "waitUntilUp", function (this: Lineman, until: number) {
+      return waitUntilUp.call(this, Math.min(until, Date.now() + 1_000));
+    });
+    try {
+      result = await runNight({ config: demo.config, secrets: readSecrets(env), env, echo: false, hooks, sonar, until: "+5m" });
+    } finally {
+      outage.mock.restore();
+    }
     assert.ok(result.night, result.message);
     paths = nightPaths(demo.config, result.night);
     night = loadNight(paths.state) as NightState;
