@@ -18,6 +18,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Busy } from "./guard/admission.ts";
 import { GuardLab, parseQuery } from "./guard/lab.ts";
 import { VaultLab } from "./vault/lab.ts";
 import type { Scenario } from "./vault/drill.ts";
@@ -507,7 +508,7 @@ async function vaultRequest(req: IncomingMessage, ctx: Context): Promise<Reply> 
   }
 }
 
-async function guardRequest(req: IncomingMessage, ctx: Context): Promise<Reply> {
+async function guardRequest(req: IncomingMessage, ctx: Context, url: URL): Promise<Reply> {
   try {
     if (req.method === "GET") return json(200, await ctx.guard.info());
     const refusal = writeRefusal(req, ctx);
@@ -516,8 +517,14 @@ async function guardRequest(req: IncomingMessage, ctx: Context): Promise<Reply> 
     if ("reply" in body) return body.reply;
     const query = parseQuery(body.value);
     if (!query) return json(400, { error: "Select checkpoints and paths from the timeline." });
-    return json(200, await ctx.guard.preview(query));
-  } catch {
+    const preference = url.searchParams.get("compare") ?? undefined;
+    if (preference !== undefined && preference !== "preserve-turns" && preference !== "remove-edits") {
+      return json(400, { error: "Choose a supported comparison." });
+    }
+    return json(200, await ctx.guard.preview(query, preference));
+  } catch (e) {
+    if (e instanceof Busy) return { ...json(429, { error: e.message, retryMs: e.retryMs }),
+      headers: { "Retry-After": String(Math.ceil(e.retryMs / 1000)) } };
     return json(409, { error: "Cannot replay this selection. Check the archive and selection, then retry when idle." });
   }
 }

@@ -31,8 +31,13 @@ test("agent timeline, overlap, conflict resolution, mobile and JSON evidence use
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"));
     assert.match(await page.locator("#conflicts").innerText(), /price.txt/);
+    await page.locator("#search").click();
+    await page.locator("#searchState").filter({ hasText: "2 verified" }).waitFor({ timeout: 240000 });
+    assert.match(await page.locator("#routes").innerText(), /Also remove #4/);
+    assert.match(await page.locator("#routes").innerText(), /Keep all edits to price.txt/);
+    assert.ok(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"));
     if (process.env.SCREENSHOTS) await page.screenshot({ path: join(process.env.SCREENSHOTS, "guard-mobile.png"), fullPage: true });
-    await page.getByRole("button", { name: "Keep entire file" }).click();
+    await page.getByRole("button", { name: "Review this plan" }).first().click();
     await ready("Rollback verified");
     const receipt = page.waitForEvent("download");
     await page.locator("#save").click();

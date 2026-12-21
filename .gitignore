@@ -19,3 +19,4 @@ nightshift.config.json
 
 # Encrypted Guard timeline
 *.sgc
+*.sgb

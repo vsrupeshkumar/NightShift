@@ -13,6 +13,8 @@ export type Frame = {
   head: string; ref: string; tree: string; bytes: number; paths: number; health: Health;
 };
 export type Catalog = {
+  limits?: import("./admission.ts").AgentLimit[];
+  reviews?: import("./review.ts").Ledger;
   version: 1; repo: string; stores: string[]; devices: number; drafts: string[]; limit: number;
   frames: Frame[]; active: string | null; turn: number; observed: string; issue: string | null;
 };
@@ -21,17 +23,29 @@ export const partsFor = (book: Catalog, frame: Frame) =>
 
 const file = "timeline.sgc";
 const label = Buffer.from("StillGone guard catalog v1");
-function derive(key: string, salt: Buffer) {
-  return Buffer.from(hkdfSync("sha256", readKey(key), salt, label, 32));
+function derive(secret: Buffer, salt: Buffer, domain: Buffer) {
+  return Buffer.from(hkdfSync("sha256", secret, salt, domain, 32));
+}
+
+export function unseal(secret: Buffer, domain: Buffer, raw: Buffer) {
+  if (raw.length < 44) throw new Error("Truncated encrypted data.");
+  const decipher = createDecipheriv("aes-256-gcm", derive(secret, raw.subarray(0, 16), domain), raw.subarray(16, 28));
+  decipher.setAAD(domain);
+  decipher.setAuthTag(raw.subarray(-16));
+  return Buffer.concat([decipher.update(raw.subarray(28, -16)), decipher.final()]);
+}
+
+export function seal(secret: Buffer, domain: Buffer, bytes: Buffer) {
+  const salt = randomBytes(16), iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", derive(secret, salt, domain), iv);
+  cipher.setAAD(domain);
+  return Buffer.concat([salt, iv, cipher.update(bytes), cipher.final(), cipher.getAuthTag()]);
 }
 
 export function readCatalog(loc: Location): Catalog {
   const raw = regularFile(realpathSync(loc.state), file, MAX_BYTES);
   try {
-    const decipher = createDecipheriv("aes-256-gcm", derive(loc.key, raw.subarray(0, 16)), raw.subarray(16, 28));
-    decipher.setAAD(label);
-    decipher.setAuthTag(raw.subarray(-16));
-    const book: Catalog = JSON.parse(Buffer.concat([decipher.update(raw.subarray(28, -16)), decipher.final()]).toString());
+    const book: Catalog = JSON.parse(unseal(readKey(loc.key), label, raw).toString());
     if (book.version !== 1 || !book.frames.length || book.stores.length !== 3) throw new Error();
     return book;
   } catch {
@@ -40,11 +54,9 @@ export function readCatalog(loc: Location): Catalog {
 }
 
 export function save(loc: Location, book: Catalog) {
-  const salt = randomBytes(16), iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", derive(loc.key, salt), iv);
-  cipher.setAAD(label);
-  const data = Buffer.concat([salt, iv, cipher.update(JSON.stringify(book)), cipher.final(), cipher.getAuthTag()]);
+  const data = seal(readKey(loc.key), label, Buffer.from(JSON.stringify(book)));
   if (data.length > MAX_BYTES) throw new Error("Timeline is full. Start a new archive.");
+  const salt = data.subarray(0, 16);
   const temp = join(loc.state, salt.toString("hex") + ".tmp");
   const fd = openSync(temp, "wx", 0o600);
   try {

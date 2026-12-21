@@ -4,6 +4,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { defaultConfig } from "../config.ts";
 import { readCatalog, view, type Location } from "./catalog.ts";
 import { audit, checkpoint, extend, init, restoreFrame, watch, type Boundary } from "./guard.ts";
+import { commands, reviewCommand } from "./commands.ts";
 import { GuardLab } from "./lab.ts";
 import { rollback } from "./replay.ts";
 
@@ -21,6 +22,21 @@ const help = `StillGone Guard · run with npm run guard -- COMMAND [options]
   restore [--id N] --to NEW                   Recover one complete checkout
   rollback --drop NAME | --turn N | --skip N  Remove an agent, turn or checkpoint
            [--through N] [--keep PATH] [--to NEW] [--test -- PROGRAM ARGS...]
+  policy --agent NAME                         Show a turn limit or configure one with
+         --strategy window|bucket --capacity N --interval SECONDS, or blocked|off
+  inbox                                       Recent health transitions on watched reviews
+  compare --skip N [--budget 5]               Rank verified conflict resolutions
+          [--prefer preserve-turns|remove-edits | --percent 50]
+  review --skip N --request ID                Open a retry-safe review for a verified plan
+          [--through N] [--keep PATH]          Also supported by compare
+  reviews [--watched] [--code CODE]           List local reviews and revision numbers
+  edit --actions FILE.jsonl                   Apply an atomic batch of review actions
+  approve --code CODE --revision N            Approve once for --minutes 15
+  deliver --code CODE --revision N --to NEW   Optionally --test -- PROGRAM ARGS...
+  reconcile --code CODE --revision N          Inspect interrupted delivery
+  report [--agent NAME] [--top N]             Display usage and verification priorities
+  pack --to NEW                               Portable deduplicated archive
+  unpack --state PACK --id N --to NEW         Restore a full checkpoint from a pack
 Use --state DIR and --key FILE.sgkey for real commands, or set STILLGONE_STATE
 and STILLGONE_KEY to their paths. Create a separate key with npm run vault -- keygen.
 Rollback defaults to rehearsal. --keep retains an entire path across all selected turns.
@@ -63,6 +79,9 @@ async function run(loc: Location, agent: string, args: string[]) {
 export async function guard(argv: readonly string[]): Promise<number> {
   const sep = argv.indexOf("--");
   const args = sep < 0 ? [...argv] : argv.slice(0, sep);
+  if (args[0] && Object.hasOwn(commands, args[0]) && !args.includes("--help")) {
+    return reviewCommand(args[0] as keyof typeof commands, args.slice(1), sep < 0 ? [] : argv.slice(sep + 1));
+  }
   const str = { type: "string" } as const, bool = { type: "boolean" } as const, list = { ...str, multiple: true } as const;
   const { positionals, values: v } = parseArgs({ args, allowPositionals: true, options: {
     test: bool, state: str, key: str, repo: str, store: list, draft: list, limit: str, agent: str, to: str, id: str, through: str,

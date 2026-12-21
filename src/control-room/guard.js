@@ -25,9 +25,10 @@ function banner(title, note, tone = "") {
   $("banner").dataset.tone = tone;
 }
 
-async function api(query) {
-  const response = await fetch("/api/guard", query ? { method: "POST",
-    headers: { "Content-Type": "application/json", "X-Night-Shift-Token": token }, body: JSON.stringify(query) } : {});
+async function api(query, preference) {
+  const response = await fetch("/api/guard" + (preference ? "?compare=" + encodeURIComponent(preference) : ""), query ? { method: "POST", redirect: "error",
+    headers: { "Content-Type": "application/json", "X-Night-Shift-Token": token }, body: JSON.stringify(query) } : { redirect: "error" });
+  if (response.status === 429) throw new RangeError("Try again in " + response.headers.get("Retry-After") + " seconds.");
   if (!response.ok) throw new Error("Refresh the timeline and check the selected parts or key.");
   return response.json();
 }
@@ -137,7 +138,53 @@ function showResult() {
   $("raw").textContent = JSON.stringify(proof, null, 2);
 }
 
+function clearSearch() {
+  if (proof?.comparison) {
+    delete proof.comparison;
+    $("raw").textContent = JSON.stringify(proof, null, 2);
+  }
+  $("routes").replaceChildren();
+  $("searchState").textContent = "";
+}
+
+$("priority").onchange = clearSearch;
+$("search").onclick = async () => {
+  if (busy || !proof) return;
+  busy = true;
+  clearSearch();
+  $("searchState").textContent = "Restoring and checking each alternative…";
+  render();
+  try {
+    const report = await api({ through, skip: [...skip], keep: [...keep] }, $("priority").value);
+    $("searchState").textContent = report.candidates.length + " verified · " + report.tried + " tried · " + report.pending + " unexplored";
+    for (const c of report.candidates) {
+      const row = el("div", undefined, "choice");
+      if (c.extra.length) row.append(el("strong", "Also remove " + c.extra.map(n => "#" + n).join(", ") + " (" + c.agents.join(", ") + ")"));
+      if (c.retained.length) row.append(el("strong", "Keep all edits to " + c.retained.join(", ")));
+      row.append(el("span", c.files + " files · staged tree " + c.tree.slice(0, 10), "mono"));
+      for (const flag of c.flags) row.append(el("span", flag, "warning"));
+      const apply = el("button", "Review this plan");
+      apply.onclick = () => {
+        if (busy) return;
+        skip.clear(); keep.clear();
+        c.plan.skip.forEach(n => skip.add(n));
+        c.plan.keep.forEach(p => keep.add(p));
+        execute();
+      };
+      row.append(apply);
+      $("routes").append(row);
+    }
+    if (!report.candidates.length) $("routes").append(el("p", "No verified alternative found within this search. Review the conflicting turn."));
+    proof.comparison = report;
+  } catch (e) {
+    $("searchState").textContent = e instanceof RangeError ? e.message : "No result. Check the archive and retry.";
+  } finally { busy = false; render(); }
+};
+
 function render() {
+  $("compare").hidden = !proof || proof.status !== "blocked" || proof.conflicts[0]?.layer === "history";
+  $("priority").disabled = $("search").disabled = busy;
+  if (!proof) clearSearch();
   $("play").disabled = busy || !skip.size;
   $("refresh").disabled = busy;
   $("through").disabled = busy;
@@ -153,7 +200,8 @@ function render() {
   else { $("tag").textContent = "Preview only"; $("tag").className = "chip"; }
 }
 
-function failed() {
+function failed(e) {
+  if (e instanceof RangeError) return banner("Request limit reached", e.message, "warn");
   banner("Rehearsal unavailable", "Refresh and check your timeline, key and storage. The original workspace was left alone.", "warn");
 }
 
@@ -167,7 +215,7 @@ async function execute() {
     proof = await api({ through, skip: [...skip], keep: [...keep] });
     if (proof.status === "verified") banner("Rollback verified", "A fresh checkout matched the replay plan. Your original workspace is unchanged.");
     else banner("Review required", "A later change depends on an edit you removed.", "warn");
-  } catch { failed(); }
+  } catch (e) { failed(e); }
   finally { busy = false; render(); }
 }
 
@@ -195,7 +243,7 @@ async function load() {
     $("problem").textContent = issues.join(" ");
     $("problem").hidden = !issues.length;
     banner("Timeline loaded", "Choose a checkpoint or agent to remove.", "wait");
-  } catch { failed(); }
+  } catch (e) { failed(e); }
   finally { busy = false; render(); }
   if (skip.size) execute();
 }

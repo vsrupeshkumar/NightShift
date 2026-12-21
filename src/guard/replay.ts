@@ -9,7 +9,9 @@ import { frameAt, readCatalog, type Catalog, type Frame, type Location } from ".
 import { openFrame, safeDestination, signature } from "./guard.ts";
 import { assign, combine, entries, equal, planes, promotion, remember, type Layer, type Plane, type State } from "./merge.ts";
 
+export type Release = (candidate: string, publish: () => void) => void;
 export interface Selection {
+  release?: Release;
   drop?: string[]; turns?: number[]; skip?: number[]; keep?: string[]; through?: number; to?: string; test?: string[];
 }
 type Conflict = { id: number; agent: string; path: string; layer: Plane | "history"; reason: string };
@@ -68,7 +70,7 @@ function runCheck(cwd: string, args: string[]) {
     ms: Math.round(performance.now() - start), passed: !result.error && result.status === 0 };
 }
 
-function materialize(root: string, model: string, base: Contract, initial: Layer, state: State, original: string, out?: string, test?: string[]) {
+function materialize(root: string, model: string, base: Contract, initial: Layer, state: State, original: string, out?: string, test?: string[], release?: Release) {
   const tree = writeTree(model, state.index);
   // Only the anchor's HEAD was checked out in this private model. Never modify the user's checkout.
   for (const path of initial.keys()) if (!state.work.has(path)) rmSync(join(model, path));
@@ -92,7 +94,13 @@ function materialize(root: string, model: string, base: Contract, initial: Layer
   // Run only on disposable copies, then export from the sealed package, never from test output.
   const checks = test ? { original: runCheck(original, test), candidate: runCheck(probe, test) } : null;
   const accepted = !checks || checks.candidate.passed;
-  if (accepted && out && (!restore(pkg, out).exact || !verify(out, expected).exact)) throw new Error("Destination verification failed.");
+  if (accepted && out) {
+    const publish = () => {
+      if (!restore(pkg, out).exact || !verify(out, expected).exact) throw new Error("Destination verification failed.");
+    };
+    if (release) release(signature(sealed), publish);
+    else publish();
+  }
   return { head: expected.head, tree, files: expected.files.length, drafts: drafts.length, signature: signature(sealed),
     checks, exported: accepted && !!out };
 }
@@ -176,7 +184,7 @@ function replay(root: string, loc: Location, book: Catalog, request: Selection) 
     prev = point;
   }
   if ([...keep].some(path => !affected.has(path))) throw new Error("Keep only paths changed by the selected checkpoints.");
-  const result = materialize(root, model, base, initial, cursor, prev.checkout, out, request.test);
+  const result = materialize(root, model, base, initial, cursor, prev.checkout, out, request.test, request.release);
   const status = result.checks && !result.checks.candidate.passed ? "test-failed" : "verified";
   return { ...outcome(), status, result } as const;
 }

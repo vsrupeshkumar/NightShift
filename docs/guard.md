@@ -2,7 +2,7 @@
 
 Recover a protected Git workspace after excluding one agent, one turn or one checkpoint. Inspect the result in an isolated rehearsal, then export a separate checkout. The original checkout and archive stay in place. Guard records explicit editing windows. It has no access to private agent sessions or hosting accounts.
 
-[Source](../src/guard) · [Known-answer experiment](../scripts/guard-drill.ts) · [Test cases](../test/guard.test.ts) · [Storage format](vault-engineering.md) · [Git limits](recovery.md#what-the-contract-covers)
+[Compare fixes and approve delivery](review.md) · [Source](../src/guard) · [Known-answer experiment](../scripts/guard-drill.ts) · [Test cases](../test/guard.test.ts) · [Storage format](vault-engineering.md) · [Git limits](recovery.md#what-the-contract-covers)
 
 ## Try the three-agent example
 

@@ -43,6 +43,16 @@
       <div id="result" hidden>
         <div id="metrics"></div>
         <div id="conflicts"></div>
+        <section id="compare" hidden aria-label="Compare recovery options">
+          <h3>Which edits can survive?</h3>
+          <p>Rehearse up to five plans. No files are exported.</p>
+          <div class="actions"><select aria-label="Comparison priority" id="priority">
+            <option value="preserve-turns">Keep more checkpoints</option>
+            <option value="remove-edits">Restore fewer excluded files</option>
+          </select><button id="search">Compare fixes</button></div>
+          <p class="caption" id="searchState" role="status"></p>
+          <div id="routes"></div>
+        </section>
         <div id="overrides"></div>
         <div id="trace"></div>
         <div class="trees" id="trees"></div>
