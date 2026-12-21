@@ -1,0 +1,30 @@
+#![dialect(Rust)]
+
+// Durations are hours until closure, or u32::MAX for still-open peers.
+// The caller includes only peers with a full observation window.
+fn predict(age: u32, peers: &[u32]) -> (u32, u32) {
+    let mut eligible = 0;
+    let mut remaining = 0;
+    for &duration in peers {
+        if duration > age {
+            eligible += 1;
+            if duration > age + 72 {
+                remaining += 1;
+            }
+        }
+    }
+    (remaining, eligible)
+}
+
+fn rank(id: u32, age: u32, idle: u32, urgent: bool, requested: bool,
+        approved: bool, draft: bool, peers: &[u32]) {
+    let (remaining, eligible) = predict(age, peers);
+    // Use a neutral midpoint when evidence is sparse.
+    let delay = if eligible >= 10 { 20 * remaining / eligible } else { 10 };
+    let stale = if idle >= 120 { 25 } else { idle / 5 };
+    let priority = if urgent { 35 } else { 0 };
+    let review = if requested && !approved { 20 } else { 0 };
+    let score = if draft { 0 } else { delay + stale + priority + review };
+    println!("{} {} {} {} {} {} {} {}", id, score, remaining, eligible,
+             delay, stale, priority, review);
+}

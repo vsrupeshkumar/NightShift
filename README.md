@@ -250,3 +250,33 @@ To exercise the unpacked extension with real Chrome extension messaging, use Pla
 export NODE_PATH="$(cd ../browser-tools && pwd)/node_modules"
 EXTENSION_CHROME="$(node -p "require('playwright').chromium.executablePath()")" node --test test/browser/extension.e2e.ts
 ```
+
+### Experimental pull request ranking
+
+Run `npm run attention -- owner/repo` with Node 22.18+, authenticated GitHub CLI
+and rustc on PATH. For machine-readable output use
+`npm run --silent attention -- owner/repo --json`. Run the tests with
+`node --test experiments/attention/test.mjs`. This local read-only command
+never checks out PR code. It samples up to 100 open PRs and the latest
+300 PRs across all states, including merged PRs.
+
+For each PR, NightShift finds peers that survived to its age in whole hours
+and were created long enough ago to observe another 72 hours. It reports
+the fraction still open at that horizon with at least ten eligible peers.
+This is an empirical baseline. Small samples and changing repository habits
+can skew it. Closure includes merging. The estimate says nothing about code
+quality or whether a reviewer has already responded.
+
+The separate priority score adds up to 20 points for that fraction (10 if
+unknown), 25 for inactivity over five days, 35 for urgent labels such as
+P0 and 20 for requested or required review without approval. Drafts rank
+last. Inspect the breakdown before deciding what to review.
+
+[Anthropic Rattle](https://github.com/anthropics/rattle) is an unaudited
+research preview. The default build removes the Rust dialect directive
+from `experiments/attention/priority.rt` and runs the same body through
+rustc. To try native Rattle on x86-64 Linux, follow upstream's compiler
+bootstrap and library build instructions under “Building without proofs”,
+then set `RATTLE_ROOT` to the absolute path of the upstream `rattle/`
+directory containing `build/rattle` and `bazel-bin`. This experimental
+path uses `--unproved` and has no formal verification or production support.
