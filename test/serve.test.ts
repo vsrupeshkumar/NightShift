@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { statSync } from "node:fs";
+import { statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join, resolve } from "node:path";
 import { after, before, describe, mock, test } from "node:test";
@@ -8,7 +8,7 @@ import { main } from "../src/cli.ts";
 import { DEMO_ORDER, prepareDemo, type PreparedDemo } from "../src/demo/demo.ts";
 import { FONT_DIR } from "../src/fonts.ts";
 import { readOrders } from "../src/orders.ts";
-import { MAX_BODY, startControlRoom, type ControlRoom, type ControlRoomState } from "../src/serve.ts";
+import { lastEvents, MAX_BODY, startControlRoom, type ControlRoom, type ControlRoomState } from "../src/serve.ts";
 import { tempDir } from "./helpers.ts";
 
 const CLI = resolve(import.meta.dirname, "..", "src", "cli.ts");
@@ -351,4 +351,12 @@ describe("the control room", () => {
     assert.equal(await exited, 0);
     assert.match(out, /Control room closed\./);
   });
+});
+
+test("log keeps the requested valid events in order across interrupted writes", () => {
+  const file = join(tempDir("shift-events-"), "events.jsonl");
+  const event = (message: string) => JSON.stringify({ at: "2026-01-01T00:00:00Z", actor: "Crew", kind: "info", message });
+  writeFileSync(file, [event("old"), event("first"), "{", "{}", event("second"), "{", ""].join("\n"));
+  assert.deepEqual(lastEvents(file, 2).map((row) => row.message), ["first", "second"]);
+  assert.deepEqual(lastEvents(file, 0), []);
 });

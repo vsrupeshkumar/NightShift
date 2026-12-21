@@ -71,6 +71,18 @@
   </div>
   <section class="panel" id="log-panel" aria-labelledby="log-title">
     <h2 id="log-title">Night log <span class="note" id="log-note"></span></h2>
+    <div class="log-tools">
+      <input id="log-search" type="search" aria-label="Search recent events" placeholder="Search crew, event or message">
+      <select id="log-filter" aria-label="Filter recent events">
+        <option value="">All events</option>
+        <option value="attention">Warnings and failures</option>
+        <option value="bad">Failures</option>
+        <option value="good">Successes</option>
+      </select>
+      <button type="button" class="quiet" id="log-pause" aria-pressed="false">Pause log</button>
+      <button type="button" class="quiet" id="log-reset">Clear filters</button>
+    </div>
+    <p id="log-empty" hidden>No matching events. Try clearing the filters.</p>
     <ol class="log" id="log"></ol>
     <p class="links" id="links"></p>
   </section>

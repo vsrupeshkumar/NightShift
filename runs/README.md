@@ -17,5 +17,5 @@ ignores. The keyless demo writes under `.nightshift/demo/` instead, never here.
 To record an unattended night of six hours or more:
 
 ```bash
-npm start -- --until +6h30m --drill
+npm start -- --preflight --until +6h30m --drill
 ```

@@ -71,8 +71,9 @@ export async function doctor(config: NightShiftConfig, secrets: Secrets, env: No
   const gitVersion = await execArgv("git", ["--version"], { cwd: config.repo.path }).catch(() => null);
   add(gitVersion?.code === 0 ? "ok" : "fail", "git", gitVersion?.stdout.trim() || "git is not on PATH");
   const inside = await git(config.repo.path, ["rev-parse", "--is-inside-work-tree"], { allowFail: true });
-  add(inside.code === 0 ? "ok" : "fail", "Repository", inside.code === 0 ? config.repo.path : `${config.repo.path} is not a git repository`);
-  if (inside.code === 0) {
+  const isRepo = inside.code === 0 && inside.stdout.trim() === "true";
+  add(isRepo ? "ok" : "fail", "Repository", isRepo ? config.repo.path : `${config.repo.path} is not a git repository`);
+  if (isRepo) {
     const local = await revParse(config.repo.path, config.repo.baseBranch);
     const remote = await revParse(config.repo.path, `${config.repo.remote}/${config.repo.baseBranch}`);
     add(local || remote ? "ok" : "fail", "Base branch", local || remote ? `${config.repo.baseBranch} found` : `no branch ${config.repo.baseBranch}`);
@@ -99,9 +100,13 @@ export async function doctor(config: NightShiftConfig, secrets: Secrets, env: No
 
   const missingSonarToken = config.simulated ? "warn" : "fail";
   add(secrets.sonarToken ? "ok" : missingSonarToken, "SONAR_TOKEN", secrets.sonarToken ? "set (value not shown)" : `not set; get one at ${keyPage("SONAR_TOKEN")}`);
-  const sonar = new SonarClient({ url: config.sonar.url, projectKey: config.sonar.projectKey, organization: config.sonar.organization, token: secrets.sonarToken, retries: 0 });
-  const access = await sonar.checkAccess();
-  add(access.ok ? "ok" : "fail", "SonarQube project", access.detail);
+  if (!config.simulated && !secrets.sonarToken) {
+    add("warn", "SonarQube project", `Skipped "${config.sonar.projectKey}". Set SONAR_TOKEN and rerun doctor to verify access.`);
+  } else {
+    const sonar = new SonarClient({ url: config.sonar.url, projectKey: config.sonar.projectKey, organization: config.sonar.organization, token: secrets.sonarToken, retries: 0 });
+    const access = await sonar.checkAccess();
+    add(access.ok ? "ok" : "fail", "SonarQube project", `${config.sonar.projectKey} — ${access.detail}`);
+  }
 
   if (config.publish.mode === "github") {
     add(config.repo.github ? "ok" : "fail", "repo.github", config.repo.github ?? "not set");
@@ -115,7 +120,7 @@ export async function doctor(config: NightShiftConfig, secrets: Secrets, env: No
         const body = (await response.json()) as { permissions?: { push?: boolean } };
         const canPush = response.ok && Boolean(body.permissions?.push);
         let detail = `GitHub answered ${response.status}`;
-        if (response.ok) detail = canPush ? "the token can push and open PRs" : "the token cannot push to this repository";
+        if (response.ok) detail = canPush ? "push access confirmed, PR creation unverified" : "the token cannot push to this repository";
         add(canPush ? "ok" : "fail", "GitHub access", detail);
       } catch (error) {
         add("fail", "GitHub access", (error as Error).message);

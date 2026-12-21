@@ -259,7 +259,18 @@ function renderOrders(orders) {
   byId("orders").replaceChildren(...[...orders].reverse().map(orderItem));
 }
 
-function renderLog(events) {
+let latestEvents = [];
+let frozenEvents = null;
+
+function renderLog() {
+  const source = frozenEvents ?? latestEvents;
+  const query = byId("log-search").value.trim().toLowerCase();
+  const filter = byId("log-filter").value;
+  const events = source.filter(({ actor, kind, message }) => {
+    const tone = logTone(kind);
+    if (filter === "attention" ? !["warn", "bad"].includes(tone) : filter && filter !== tone) return false;
+    return !query || [actor, kind, message].some((field) => field.toLowerCase().includes(query));
+  });
   const box = byId("log");
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
   box.replaceChildren(
@@ -272,7 +283,9 @@ function renderLog(events) {
     }),
   );
   if (atBottom) box.scrollTop = box.scrollHeight;
-  byId("log-note").textContent = events.length ? `last ${plural(events.length, "line")}` : "nothing yet";
+  byId("log-empty").hidden = !source.length || events.length > 0;
+  const count = source.length ? `${events.length} of ${plural(source.length, "line")}` : "nothing yet";
+  byId("log-note").textContent = frozenEvents ? `Paused · ${count}` : count;
 }
 
 function renderLinks(night) {
@@ -289,7 +302,10 @@ function render(state) {
   const night = state.night;
   if (changed("work", night && { items: night.items, plan: night.plan })) renderWork(night);
   if (changed("orders", state.orders)) renderOrders(state.orders);
-  if (changed("log", state.events)) renderLog(state.events);
+  if (changed("log", state.events)) {
+    latestEvents = state.events;
+    if (!frozenEvents) renderLog();
+  }
   if (changed("links", night && { id: night.id, report: night.report })) renderLinks(night);
 }
 
@@ -298,11 +314,25 @@ function live(mood, text) {
   byId("live-text").textContent = text;
 }
 
+byId("log-search").addEventListener("input", renderLog);
+byId("log-filter").addEventListener("change", renderLog);
+byId("log-reset").addEventListener("click", () => {
+  byId("log-search").value = "";
+  byId("log-filter").value = "";
+  renderLog();
+});
+byId("log-pause").addEventListener("click", ({ currentTarget }) => {
+  frozenEvents = frozenEvents ? null : latestEvents;
+  currentTarget.setAttribute("aria-pressed", String(Boolean(frozenEvents)));
+  currentTarget.textContent = frozenEvents ? "Resume log" : "Pause log";
+  renderLog();
+});
+
 async function refresh() {
   if (polling) return;
   polling = true;
   try {
-    const response = await fetch("/api/state", { cache: "no-store" });
+    const response = await fetch("/api/state", { cache: "no-store", signal: AbortSignal.timeout(10000) });
     if (response.status === 401) {
       live("off", "signed out: open the link night-shift serve printed");
       return;

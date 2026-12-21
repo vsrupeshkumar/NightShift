@@ -200,3 +200,9 @@ textarea:focus, input:focus { border-color: var(--ink); outline: none; box-shado
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.log-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.log-tools input { flex: 1 1 260px; min-width: 0; }
+.log-tools select { max-width: 100%; padding: 9px; background: var(--paper); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--r); font: inherit; }
+.log-tools [aria-pressed="true"] { background: var(--yellow); }
+.log-tools :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }

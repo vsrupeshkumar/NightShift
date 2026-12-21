@@ -167,6 +167,11 @@ export class SonarClient implements SonarApi {
       if (response.status === 404 && allow404) return null;
       if (response.ok) return (await response.json()) as Json;
       const body = await response.text().catch(() => "");
+      if (/^\s*<(?:!doctype\s+html|html)\b/i.test(body)) {
+        lastError = new SonarError(`Received HTML (HTTP ${response.status}) instead of SonarQube JSON on ${path}. Check sonar.url, proxy and network access.`, response.status);
+        if (response.status !== 429 && response.status < 500) throw lastError;
+        continue;
+      }
       let detail = body.slice(0, 300);
       try {
         const parsed = JSON.parse(body) as { errors?: { msg?: string }[] };

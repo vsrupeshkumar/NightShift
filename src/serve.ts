@@ -151,16 +151,21 @@ function tail(file: string, bytes: number): { readonly text: string; readonly cu
 /** The night's last log lines, read from the end of the event file so a long night costs no more than a short one. */
 export function lastEvents(file: string, count: number): EventView[] {
   const out: EventView[] = [];
-  for (const line of tail(file, EVENTS_TAIL).text.split("\n").slice(-(count + 1))) {
+  if (count <= 0) return out;
+  const lines = tail(file, EVENTS_TAIL).text.split("\n");
+  while (lines.length && out.length < count) {
+    const line = lines.pop()!;
     if (!line.trim()) continue;
     try {
       const { at, actor, kind, message } = JSON.parse(line) as LogEvent;
-      out.push({ at, actor, kind, message });
+      if ([at, actor, kind, message].every((field) => typeof field === "string")) {
+        out.push({ at, actor, kind, message });
+      }
     } catch {
       // The crew may be writing this line right now, or was killed while writing it; the rest are intact.
     }
   }
-  return out.slice(-count);
+  return out.reverse();
 }
 
 const httpsOnly = (url: string | null): string | null => (url?.startsWith("https://") ? url : null);

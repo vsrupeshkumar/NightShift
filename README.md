@@ -120,6 +120,8 @@ Besides SonarQube issues, you can leave the crew a small job in plain words, suc
 
 ## The control room
 
+Use **Pause log** to hold the current lines while the rest of the dashboard keeps updating. Search the most recent 40 events by crew member, event type or message, or choose **Warnings and failures** to narrow the list. **Resume log** jumps to the latest window. The full history stays in the run’s `events.jsonl`.
+
 While a night is running you can watch it in your browser. The control room shows which phase the crew is in, how many fixes are ready for review, what is waiting, what needs a person, every item of tonight's work with its status and receipt, and a live log. It also lets you leave Night Orders. It runs only on your own machine and is locked behind a key, so nobody else on your network can open it. It works fully offline, including its fonts.
 
 ## Why you can trust the night's work
@@ -154,7 +156,25 @@ Setup is mostly automatic. After installing the project's packages with `npm ci`
 
 Next, fill in your keys and run `night-shift doctor`. The doctor checks your tools, tokens and access, and tells you exactly what is missing and where to get it. Keep running it until it says the crew is ready.
 
-Then start a night with `npm start`, optionally telling it when to stop, for example at half past six in the morning. Open the control room with `night-shift serve`. In the morning, read the morning report in the night's folder under `runs`, or in Slack or Discord if you set up a webhook.
+### Check an unattended shift before it starts
+
+```sh
+npm run --silent doctor -- --json
+npm start -- --preflight --until +6h
+```
+
+The first command prints a JSON report for scripts. Check both `mode === "live"` and `ready === true` before treating it as a live setup. The report includes the config source, publish mode, failure and warning counts, and individual checks. Completed checks return exit code 1 if any failed and 0 otherwise. A demo can pass using stand-ins. Warnings do not block startup.
+
+The second command runs the checks once before launching the supervisor. A failure stops the launch before any worker starts. Automatic worker restarts skip these checks so a temporary outage won't block recovery. The same option works with `--no-supervisor`.
+
+| Diagnostic | What to do |
+|---|---|
+| No Tirion provider | Run `tirion` in the target repository, select a provider and model, then check `tirion auth status`. |
+| SonarQube project skipped | Set `SONAR_TOKEN` in the environment or private `.env`. Check the displayed project key against SonarQube, especially on forks. Rerun the doctor to verify access. |
+| HTML response from the API | Check the SonarQube URL, proxy and network access before changing credentials. |
+| Local publish mode | Expect local branches. Choose GitHub mode if you need draft pull requests. Push access alone does not establish PR creation permissions. |
+
+The checks don't send a model prompt or create a test PR. To start without the optional checks, use `npm start`, optionally telling it when to stop, for example at half past six in the morning. Open the control room with `night-shift serve`. In the morning, read the morning report in the night's folder under `runs`, or in Slack or Discord if you set up a webhook.
 
 The same detection runs every time Night Shift loads its settings, so anything you leave out of the settings file still follows your repository. Anything you write in the settings file or in the environment always wins over what was detected. You can switch detection off entirely if you prefer to set everything by hand.
 
@@ -187,3 +207,22 @@ Night Shift fixes the issues SonarQube reports on one branch and carries out Nig
 ## More reading
 
 The architecture, the demo script, the original design notes and the security notes are all in the docs folder and the security file of this repository.
+
+### Run the browser tests locally
+
+After `npm ci`, install Playwright outside the checkout and point it to a local Chromium executable. On Linux with Chromium on your path, run
+
+```sh
+npm install --prefix ../browser-tools playwright
+NODE_PATH="$(cd ../browser-tools && pwd)/node_modules" CHROMIUM_PATH="$(command -v chromium)" npm run test:browser
+```
+
+The browser suite covers the control room, Guard, Vault, recovery, salvage and the extension. The default extension test simulates the Chrome messaging transport.
+
+To exercise the unpacked extension with real Chrome extension messaging, use Playwright’s full Chrome for Testing build. Some system Chromium builds ignore the extension loading flags.
+
+```sh
+../browser-tools/node_modules/.bin/playwright install chromium --no-shell
+export NODE_PATH="$(cd ../browser-tools && pwd)/node_modules"
+EXTENSION_CHROME="$(node -p "require('playwright').chromium.executablePath()")" node --test test/browser/extension.e2e.ts
+```

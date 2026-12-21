@@ -14,6 +14,18 @@ const client = (url: string, over: Partial<ConstructorParameters<typeof SonarCli
 const raw = (n: number) => ({ key: `K${n}`, rule: "javascript:S1481", severity: "MINOR", type: "CODE_SMELL", component: `acme_shop:src/f${n}.js`, line: n, message: "m", effort: "1h30min", tags: ["unused"], creationDate: "2026-12-01T00:00:00+0000" });
 
 describe("SonarQube client", () => {
+  test("an HTML denial does not expose the page or diagnose a bad token", async () => {
+    const server = await fakeServer((_, response) => {
+      response.writeHead(403);
+      response.end("<!DOCTYPE HTML><html>private proxy detail</html>");
+    });
+    after(() => server.close());
+    const access = await client(server.url).checkAccess();
+    assert.equal(access.ok, false);
+    assert.match(access.detail, /HTML .*403.*proxy/);
+    assert.doesNotMatch(access.detail, /private proxy detail|token/);
+  });
+
   test("small parsers", () => {
     assert.equal(parseEffort("1h30min"), 90);
     assert.equal(parseEffort("2d"), 960);

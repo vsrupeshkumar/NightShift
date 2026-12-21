@@ -60,6 +60,8 @@ Options
   --force           Replace nightshift.config.json and .env if they are there (init)
   --config <file>   Config file (default: nightshift.config.json, or $NIGHTSHIFT_CONFIG)
   --until <time>    When the night ends: 06:30, or +6h30m from now (start)
+  --preflight       Check readiness once before starting a new supervisor or foreground crew (start)
+  --json            Print a machine-readable readiness report (doctor)
   --drill           Pull the plug on the crew at random times and bring it back (start)
   --seed <n>        Seed for the drill times, to replay a night's drills (start, demo)
   --no-supervisor   Run the crew in this process, with no restarts (start)
@@ -84,6 +86,8 @@ type Values = {
   until?: string;
   drill?: boolean;
   seed?: string;
+  json?: boolean;
+  preflight?: boolean;
   worker?: boolean;
   night?: string;
   quiet?: boolean;
@@ -110,6 +114,8 @@ function parse(argv: readonly string[]): { command: string | undefined; values: 
       until: { type: "string" },
       drill: { type: "boolean" },
       seed: { type: "string" },
+      json: { type: "boolean" },
+      preflight: { type: "boolean" },
       worker: { type: "boolean" },
       night: { type: "string" },
       quiet: { type: "boolean", short: "q" },
@@ -186,7 +192,12 @@ async function worker(config: NightShiftConfig, secrets: Secrets, values: Values
 }
 
 async function start(values: Values): Promise<number> {
-  const { config, secrets } = load(values);
+  const setup = load(values);
+  const { config, secrets } = setup;
+  if (values.preflight && await reportReadiness(setup, false)) {
+    console.error("Shift not started. Run night-shift doctor after fixing the failed checks.");
+    return 1;
+  }
   if (values.worker || values["no-supervisor"]) return worker(config, secrets, values);
   const { supervise } = await import("./supervisor.ts");
   const seed = parseSeed(values.seed, config.drill.seed);
@@ -378,14 +389,23 @@ async function initCommand(values: Values): Promise<number> {
 }
 
 async function doctorCommand(values: Values): Promise<number> {
-  const { config, secrets, source } = load(values);
+  return reportReadiness(load(values), Boolean(values.json));
+}
+
+async function reportReadiness({ config, secrets, source }: ReturnType<typeof load>, json: boolean): Promise<number> {
   const { doctor } = await import("./doctor.ts");
-  console.log(`Config: ${source}`);
   const checks = await doctor(config, secrets, process.env);
+  const failed = checks.filter((c) => c.level === "fail").length;
+  const warnings = checks.filter((c) => c.level === "warn").length;
+  const mode = config.simulated ? "demo" : "live";
+  if (json) {
+    console.log(JSON.stringify({ mode, source, publish: config.publish.mode, ready: failed === 0, failed, warnings, checks }));
+    return failed ? 1 : 0;
+  }
+  console.log(`Config: ${source} (${mode}, ${config.publish.mode})`);
   const mark = { ok: "✓", warn: "!", fail: "✗" } as const;
   for (const check of checks) console.log(`${mark[check.level]} ${check.name.padEnd(30)} ${check.detail}`);
-  const failed = checks.filter((c) => c.level === "fail").length;
-  if (failed === 0) console.log("\nReady for a night.");
+  if (failed === 0) console.log(config.simulated ? "\nDemo checks passed. Live services were not tested." : "\nLive setup checks passed.");
   else if (failed === 1) console.log("\n1 check failed; fix it before a real night.");
   else console.log(`\n${failed} checks failed; fix them before a real night.`);
   return failed ? 1 : 0;
@@ -455,6 +475,10 @@ export async function main(argv: readonly string[]): Promise<number> {
   if (values.help || command === "help" || command === undefined) {
     console.log(HELP);
     return command === undefined && !values.help ? EXIT_USAGE : 0;
+  }
+  if ((values.json && command !== "doctor") || (values.preflight && command !== "start")) {
+    console.error("Use --json with doctor and --preflight with start.");
+    return EXIT_USAGE;
   }
   // Only an order takes words of its own: the task, as a person would say it.
   if (extra.length && command !== "order") {

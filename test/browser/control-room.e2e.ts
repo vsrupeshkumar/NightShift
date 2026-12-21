@@ -109,6 +109,21 @@ test("a person opens the link, leaves a Night Order, and watches the night throu
   assert.match(await page.textContent("#orders li .state"), /^shipped \(night \S+, branch night-shift\/\S+\/order-1\)/);
   assert.equal(await page.$$eval("#orders button", (b: unknown[]) => b.length), 0, "an order the crew took on cannot be taken back");
 
+  const entries = page.locator("#log li");
+  const total = await entries.count();
+  assert.ok(total > 0);
+  await page.click("#log-pause");
+  assert.match(await page.textContent("#log-note"), /Paused/);
+  await page.fill("#log-search", "no-match-0123456789");
+  await page.waitForSelector("#log-empty");
+  await page.click("#log-reset");
+  assert.equal(await entries.count(), total);
+  await page.selectOption("#log-filter", "attention");
+  assert.equal(await entries.count(), await page.locator("#log .warn, #log .bad").count());
+  await page.click("#log-pause");
+  await page.click("#log-reset");
+  assert.equal(await page.getAttribute("#log-pause", "aria-pressed"), "false");
+
   const report = await browser.newPage();
   report.on("pageerror", (error: Error) => problems.push(`report script error: ${error.message}`));
   await report.context().addCookies(await page.context().cookies());

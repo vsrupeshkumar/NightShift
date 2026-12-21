@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { after, before, describe, mock, test } from "node:test";
 import { main } from "../src/cli.ts";
@@ -99,7 +99,7 @@ describe("commands on a demo project", () => {
   });
 
   test("start --no-supervisor runs a whole night in this process; status and report read it back", async () => {
-    const start = await cli("start", "--no-supervisor", "--quiet", "--config", demo.configPath);
+    const start = await cli("start", "--preflight", "--no-supervisor", "--quiet", "--config", demo.configPath);
     assert.equal(start.code, 0, start.err);
     assert.match(start.out, /Night \S+ is done\. Report: /);
     const status = await cli("status", "--config", demo.configPath);
@@ -118,6 +118,33 @@ describe("commands on a demo project", () => {
     const cancel = await cli("order", "--cancel", "1", "--config", demo.configPath);
     assert.equal(cancel.code, 1);
     assert.match(cancel.err, /Order 1 was taken on by night \S+; it can no longer be cancelled\. Close its pull request instead\./);
+  });
+
+  test("JSON readiness distinguishes a demo from a blocked live run", async () => {
+    const result = await cli("doctor", "--json", "-c", demo.configPath);
+    assert.equal(result.code, 0);
+    const report = JSON.parse(result.out);
+    assert.equal(report.mode, "demo");
+    assert.equal(report.ready, true);
+    assert.ok(report.warnings > 0);
+    assert.equal(report.failed, 0);
+
+    const path = join(demo.root, "blocked.json");
+    const config = JSON.parse(readFileSync(demo.configPath, "utf8"));
+    writeFileSync(path, JSON.stringify({ ...config, simulated: false }));
+    const live = await cli("doctor", "--json", "-c", path);
+    assert.equal(live.code, 1);
+    const blocked = JSON.parse(live.out);
+    assert.equal(blocked.mode, "live");
+    assert.equal(blocked.ready, false);
+    assert.match(live.out, /Skipped/);
+    for (const args of [[], ["--no-supervisor"]]) {
+      const start = await cli("start", "--preflight", ...args, "-c", path);
+      assert.equal(start.code, 1);
+      assert.match(start.err, /Shift not started/);
+    }
+    assert.equal((await cli("start", "--json")).code, 2);
+    assert.equal((await cli("doctor", "--preflight")).code, 2);
   });
 
   test("doctor checks the setup and names what is missing", async () => {
