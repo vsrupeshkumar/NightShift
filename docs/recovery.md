@@ -18,6 +18,19 @@ Select **Run 16 cases** to exercise every combination of staged change (1), work
 
 **Withhold a layer** skips applying each delta in turn. StillGone verifies the complete input first. This measures the effect of skipping a layer, while a physically missing or damaged artifact blocks a normal restore. The original package is unchanged. **Crew room** provides four deterministic commands for explanations, inventory, report status and replay. It has no general-purpose prompt executor or external model connection.
 
+## Native Git comparison
+
+Run `npm run baseline` to test a stronger alternative on 16 disposable repositories. The script takes no paths. It prints the local Git version, the total counts and a JSON record per case. On Git 2.56.1 on Linux the measured results were as follows.
+
+| Procedure | Exact restores | Source workspaces changed during capture |
+| --- | ---: | ---: |
+| Git stash including untracked files, all-refs bundle, apply with index | 16/16 | 15/16 |
+| StillGone package and layered restore | 16/16 | 0/16 |
+
+The [benchmark](../scripts/git-baseline.ts) creates the same four kinds of pending work as the lab. It removes the ignored test marker from both inputs. It captures a StillGone package and checks the source against the contract, including an extra byte comparison of the source index. It then runs [Git stash](https://git-scm.com/docs/git-stash) with `--include-untracked` on that disposable source and measures the live workspace again. The script bundles all refs including the stash if present, removes the fixture and reconstructs each result in a fresh directory. It applies the stash with `--index`. Both outputs go through the same verifier.
+
+Only case 0 starts clean. Stashing deliberately clears pending changes in the other 15 cases. That is expected behavior and does not imply data loss. The experiment compares this specific procedure. Other Git workflows can keep work in place. StillGone automates the capture, independent rehearsal and mismatch report while the active checkout stays available. These fixtures give both methods the same intended draft set. A real stash with `--include-untracked` has broader scope than explicit draft selection.
+
 ## Bring a trusted local repository
 
 Use a stable, **trusted** Git working tree you are authorized to copy. Quit other writers first. Choose an existing private parent directory and new package and destination names. From the NightShift checkout, use paths appropriate to your machine.

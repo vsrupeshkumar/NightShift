@@ -12,6 +12,7 @@
     "lab": "node src/cli.ts recovery lab",
     "recovery": "node src/cli.ts recovery",
     "experiment": "node src/cli.ts recovery suite",
+    "baseline": "node scripts/git-baseline.ts",
     "drill:crash": "node src/cli.ts recovery drill",
     "nightshift": "node src/cli.ts",
     "start": "node src/cli.ts start",

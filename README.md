@@ -20,9 +20,12 @@ Open the private loopback link printed in the terminal. The lab runs three resto
 | Command | Outcome |
 | --- | --- |
 | `npm run experiment` | Reproduce 48 restores across 16 synthetic workspaces |
+| `npm run baseline` | Compare capture with native Git stash and bundle on disposable checkouts |
 | `npm run recovery -- case --mask 15` | Replay the staged price, later edit, deletion and draft |
 | `npm run drill:crash` | Terminate an actual worker and verify that the first result survives |
 | `npm run recovery` | List capture, verify, restore and resume commands |
+
+**How does this compare with Git stash?** Both methods restored all 16 synthetic cases on Git 2.56.1. The standard stash workflow cleared pending work from 15 active checkouts as designed. StillGone captured each one in place, then verified a separate restore. [Reproduce the comparison](docs/recovery.md#native-git-comparison).
 
 **Before using real code, read the [recovery guide](docs/recovery.md).** A package includes all history reachable from HEAD and tracked changes in plaintext. Use trusted local inputs and store the package privately, outside the checkout. You need an authorized local copy. There is no remote account recovery or session import.
 
