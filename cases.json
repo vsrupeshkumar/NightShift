@@ -1,0 +1,1014 @@
+{
+  "at": "2026-12-21T02:13:38.668Z",
+  "git": "git version 2.56.1",
+  "cases": [
+    {
+      "mask": 15,
+      "strategy": "history",
+      "expected": {
+        "staged": 120,
+        "visible": 125,
+        "retired": false,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 184,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 15,
+      "strategy": "flat",
+      "expected": {
+        "staged": 120,
+        "visible": 125,
+        "retired": false,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 125,
+        "retired": false,
+        "draft": true
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 197,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 15,
+      "strategy": "layered",
+      "expected": {
+        "staged": 120,
+        "visible": 125,
+        "retired": false,
+        "draft": true
+      },
+      "observed": {
+        "staged": 120,
+        "visible": 125,
+        "retired": false,
+        "draft": true
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 154,
+      "stagedTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 14,
+      "strategy": "history",
+      "expected": {
+        "staged": 100,
+        "visible": 125,
+        "retired": false,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 166,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 14,
+      "strategy": "flat",
+      "expected": {
+        "staged": 100,
+        "visible": 125,
+        "retired": false,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 125,
+        "retired": false,
+        "draft": true
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 171,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 14,
+      "strategy": "layered",
+      "expected": {
+        "staged": 100,
+        "visible": 125,
+        "retired": false,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 125,
+        "retired": false,
+        "draft": true
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 271,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 13,
+      "strategy": "history",
+      "expected": {
+        "staged": 120,
+        "visible": 120,
+        "retired": false,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 164,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 13,
+      "strategy": "flat",
+      "expected": {
+        "staged": 120,
+        "visible": 120,
+        "retired": false,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 120,
+        "retired": false,
+        "draft": true
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 121,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 13,
+      "strategy": "layered",
+      "expected": {
+        "staged": 120,
+        "visible": 120,
+        "retired": false,
+        "draft": true
+      },
+      "observed": {
+        "staged": 120,
+        "visible": 120,
+        "retired": false,
+        "draft": true
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 112,
+      "stagedTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 12,
+      "strategy": "history",
+      "expected": {
+        "staged": 100,
+        "visible": 100,
+        "retired": false,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 104,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 12,
+      "strategy": "flat",
+      "expected": {
+        "staged": 100,
+        "visible": 100,
+        "retired": false,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": false,
+        "draft": true
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 105,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 12,
+      "strategy": "layered",
+      "expected": {
+        "staged": 100,
+        "visible": 100,
+        "retired": false,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": false,
+        "draft": true
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 125,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 11,
+      "strategy": "history",
+      "expected": {
+        "staged": 120,
+        "visible": 125,
+        "retired": true,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 161,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 11,
+      "strategy": "flat",
+      "expected": {
+        "staged": 120,
+        "visible": 125,
+        "retired": true,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 125,
+        "retired": true,
+        "draft": true
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 166,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 11,
+      "strategy": "layered",
+      "expected": {
+        "staged": 120,
+        "visible": 125,
+        "retired": true,
+        "draft": true
+      },
+      "observed": {
+        "staged": 120,
+        "visible": 125,
+        "retired": true,
+        "draft": true
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 164,
+      "stagedTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 10,
+      "strategy": "history",
+      "expected": {
+        "staged": 100,
+        "visible": 125,
+        "retired": true,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 161,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 10,
+      "strategy": "flat",
+      "expected": {
+        "staged": 100,
+        "visible": 125,
+        "retired": true,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 125,
+        "retired": true,
+        "draft": true
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 155,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 10,
+      "strategy": "layered",
+      "expected": {
+        "staged": 100,
+        "visible": 125,
+        "retired": true,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 125,
+        "retired": true,
+        "draft": true
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 221,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 9,
+      "strategy": "history",
+      "expected": {
+        "staged": 120,
+        "visible": 120,
+        "retired": true,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 187,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 9,
+      "strategy": "flat",
+      "expected": {
+        "staged": 120,
+        "visible": 120,
+        "retired": true,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 120,
+        "retired": true,
+        "draft": true
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 153,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 9,
+      "strategy": "layered",
+      "expected": {
+        "staged": 120,
+        "visible": 120,
+        "retired": true,
+        "draft": true
+      },
+      "observed": {
+        "staged": 120,
+        "visible": 120,
+        "retired": true,
+        "draft": true
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 181,
+      "stagedTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 8,
+      "strategy": "history",
+      "expected": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 302,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 8,
+      "strategy": "flat",
+      "expected": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": true
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 305,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 8,
+      "strategy": "layered",
+      "expected": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": true
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": true
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 223,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 7,
+      "strategy": "history",
+      "expected": {
+        "staged": 120,
+        "visible": 125,
+        "retired": false,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 239,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 7,
+      "strategy": "flat",
+      "expected": {
+        "staged": 120,
+        "visible": 125,
+        "retired": false,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 125,
+        "retired": false,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 177,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 7,
+      "strategy": "layered",
+      "expected": {
+        "staged": 120,
+        "visible": 125,
+        "retired": false,
+        "draft": false
+      },
+      "observed": {
+        "staged": 120,
+        "visible": 125,
+        "retired": false,
+        "draft": false
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 413,
+      "stagedTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 6,
+      "strategy": "history",
+      "expected": {
+        "staged": 100,
+        "visible": 125,
+        "retired": false,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 208,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 6,
+      "strategy": "flat",
+      "expected": {
+        "staged": 100,
+        "visible": 125,
+        "retired": false,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 125,
+        "retired": false,
+        "draft": false
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 282,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 6,
+      "strategy": "layered",
+      "expected": {
+        "staged": 100,
+        "visible": 125,
+        "retired": false,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 125,
+        "retired": false,
+        "draft": false
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 705,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 5,
+      "strategy": "history",
+      "expected": {
+        "staged": 120,
+        "visible": 120,
+        "retired": false,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 246,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 5,
+      "strategy": "flat",
+      "expected": {
+        "staged": 120,
+        "visible": 120,
+        "retired": false,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 120,
+        "retired": false,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 274,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 5,
+      "strategy": "layered",
+      "expected": {
+        "staged": 120,
+        "visible": 120,
+        "retired": false,
+        "draft": false
+      },
+      "observed": {
+        "staged": 120,
+        "visible": 120,
+        "retired": false,
+        "draft": false
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 211,
+      "stagedTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 4,
+      "strategy": "history",
+      "expected": {
+        "staged": 100,
+        "visible": 100,
+        "retired": false,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 149,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 4,
+      "strategy": "flat",
+      "expected": {
+        "staged": 100,
+        "visible": 100,
+        "retired": false,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": false,
+        "draft": false
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 216,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 4,
+      "strategy": "layered",
+      "expected": {
+        "staged": 100,
+        "visible": 100,
+        "retired": false,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": false,
+        "draft": false
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 229,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 3,
+      "strategy": "history",
+      "expected": {
+        "staged": 120,
+        "visible": 125,
+        "retired": true,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 141,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 3,
+      "strategy": "flat",
+      "expected": {
+        "staged": 120,
+        "visible": 125,
+        "retired": true,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 125,
+        "retired": true,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 142,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 3,
+      "strategy": "layered",
+      "expected": {
+        "staged": 120,
+        "visible": 125,
+        "retired": true,
+        "draft": false
+      },
+      "observed": {
+        "staged": 120,
+        "visible": 125,
+        "retired": true,
+        "draft": false
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 141,
+      "stagedTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 2,
+      "strategy": "history",
+      "expected": {
+        "staged": 100,
+        "visible": 125,
+        "retired": true,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 134,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 2,
+      "strategy": "flat",
+      "expected": {
+        "staged": 100,
+        "visible": 125,
+        "retired": true,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 125,
+        "retired": true,
+        "draft": false
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 134,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 2,
+      "strategy": "layered",
+      "expected": {
+        "staged": 100,
+        "visible": 125,
+        "retired": true,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 125,
+        "retired": true,
+        "draft": false
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 176,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 1,
+      "strategy": "history",
+      "expected": {
+        "staged": 120,
+        "visible": 120,
+        "retired": true,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 210,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 1,
+      "strategy": "flat",
+      "expected": {
+        "staged": 120,
+        "visible": 120,
+        "retired": true,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 120,
+        "retired": true,
+        "draft": false
+      },
+      "exact": false,
+      "smoke": true,
+      "durationMs": 223,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 1,
+      "strategy": "layered",
+      "expected": {
+        "staged": 120,
+        "visible": 120,
+        "retired": true,
+        "draft": false
+      },
+      "observed": {
+        "staged": 120,
+        "visible": 120,
+        "retired": true,
+        "draft": false
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 321,
+      "stagedTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678",
+      "originalTree": "dfcd14095d7564cc21b92ffdd9e994a6ebd39678"
+    },
+    {
+      "mask": 0,
+      "strategy": "history",
+      "expected": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 130,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 0,
+      "strategy": "flat",
+      "expected": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 168,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    },
+    {
+      "mask": 0,
+      "strategy": "layered",
+      "expected": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "observed": {
+        "staged": 100,
+        "visible": 100,
+        "retired": true,
+        "draft": false
+      },
+      "exact": true,
+      "smoke": true,
+      "durationMs": 104,
+      "stagedTree": "7188b9ca65cb362b30833d08b94d19abb99c449a",
+      "originalTree": "7188b9ca65cb362b30833d08b94d19abb99c449a"
+    }
+  ]
+}
