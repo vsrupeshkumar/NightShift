@@ -23,7 +23,7 @@ export class Governor {
   }
 }
 
-export type AgentLimit = { agent: string; policy: Policy | "blocked"; state?: State };
+export type AgentLimit = { agent: string; policy: Policy | "blocked"; state?: State; outcomes?: boolean[] };
 export function validatePolicy(p: Policy) {
   if (!["bucket", "window"].includes(p.kind) || !Number.isSafeInteger(p.capacity) || p.capacity < 1 ||
       p.capacity > 10000 || !Number.isSafeInteger(p.intervalMs) || p.intervalMs < 1 || p.intervalMs > 86400000) {

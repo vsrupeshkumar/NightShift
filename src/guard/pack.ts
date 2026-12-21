@@ -1,10 +1,11 @@
 /** Supplemental offline copy. Never changes the independently recoverable primary generations. */
-import { closeSync, fstatSync, mkdirSync, openSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, renameSync, closeSync, fstatSync, mkdirSync, openSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { digest, MAX_BYTES, newDirectory, regularFile, scratch } from "../recovery/git.ts";
+import { digest, inside, MAX_BYTES, newDirectory, regularFile, scratch } from "../recovery/git.ts";
 import { readPackage, restore } from "../recovery/restore.ts";
 import { layers, limit, readAt, readKey, send } from "../vault/format.ts";
-import { readCatalog, seal, unseal, type Location } from "./catalog.ts";
+import { exclusive, readCatalog, seal, unseal, type Location } from "./catalog.ts";
 import { openFrame, safeDestination, signature } from "./guard.ts";
 
 const size = 1024 * 1024;
@@ -57,11 +58,23 @@ export function restorePack(loc: Location, to: string, id?: number) {
   });
 }
 
-export function pack(loc: Location, to: string, bucket = digest) {
+export function syncPack(loc: Location, to: string) {
+  const state = realpathSync(to), book = readCatalog(loc);
+  if ([book.repo, realpathSync(loc.state), ...book.stores].some(root => inside(root, state))) {
+    throw new Error("Portable copies belong outside the working and storage directories.");
+  }
+  return exclusive({ state, key: loc.key }, () => pack(loc, state, digest, true));
+}
+
+export function pack(loc: Location, to: string, bucket = digest, append = false) {
   const book = readCatalog(loc), key = readKey(loc.key);
-  const dir = newDirectory(safeDestination(loc, book, to), realpathSync(loc.state));
+  const dir = append ? realpathSync(to) : newDirectory(safeDestination(loc, book, to), realpathSync(loc.state));
   const seen = new Map<string, number[]>();
-  const index: Index = { version: 1, frames: [] };
+  const index: Index = append ? readIndex(dir, key) : { version: 1, frames: [] };
+  const previous = index.frames.length;
+  const temp = join(dir, randomUUID() + ".tmp");
+  let last = 0, writtenBytes = 0;
+  const known = new Map<number, number>();
   let unique = 0, rawBytes = 0, duplicateBytes = 0, packedBytes = 0;
   function store(data: Buffer) {
     rawBytes += data.length;
@@ -69,16 +82,38 @@ export function pack(loc: Location, to: string, bucket = digest) {
     for (const id of ids) {
       if (block(dir, key, id).equals(data)) { duplicateBytes += data.length; return id; }
     }
-    const id = ++unique;
+    do { last++; } while (existsSync(join(dir, filename(last))));
+    const id = last;
+    unique++;
     const bytes = seal(key, blockLabel(id), data);
     writeFileSync(join(dir, filename(id)), bytes, { flag: "wx", mode: 0o600, flush: true });
     packedBytes += bytes.length;
+    writtenBytes += bytes.length;
     ids.push(id);
     seen.set(hash, ids);
     return id;
   }
   try {
-    for (const frame of book.frames) scratch(root => {
+    for (const [i, prior] of index.frames.entries()) {
+      if (prior.id !== i + 1 || book.frames[i]?.signature !== prior.signature) throw new Error("Different checkpoint prefix.");
+      // Authenticate each existing block once and keep only lengths and digest references in memory.
+      for (const n of prior.files.flat()) {
+        const length = known.get(n);
+        if (length !== undefined) { rawBytes += length; duplicateBytes += length; continue; }
+        const data = block(dir, key, n), hash = bucket(data);
+        known.set(n, data.length);
+        const ids = seen.get(hash) ?? [];
+        ids.push(n);
+        seen.set(hash, ids);
+        rawBytes += data.length;
+        packedBytes += data.length + 44;
+        unique++;
+        last = Math.max(last, n);
+      }
+    }
+    if (previous === book.frames.length) return { frames: previous, added: 0, unique, rawBytes, duplicateBytes,
+      packedBytes: packedBytes + regularFile(dir, manifest, MAX_BYTES).length, writtenBytes: 0 };
+    for (const frame of book.frames.slice(previous)) scratch(root => {
       const proof = openFrame(loc, book, frame, root);
       if (proof.status !== "verified") throw new Error("Cannot pack checkpoint " + frame.id);
       const files = layers.map(name => {
@@ -100,11 +135,15 @@ export function pack(loc: Location, to: string, bucket = digest) {
     });
     const bytes = seal(key, indexLabel, Buffer.from(JSON.stringify(index)));
     if (bytes.length > MAX_BYTES) throw new Error("Archive inventory too large.");
-    writeFileSync(join(dir, manifest), bytes, { flag: "wx", mode: 0o600, flush: true });
-    if (JSON.stringify(readIndex(dir, key)) !== JSON.stringify(index)) throw new Error("Archive inventory mismatch.");
-    return { frames: index.frames.length, unique, rawBytes, duplicateBytes, packedBytes: packedBytes + bytes.length };
+    writeFileSync(temp, bytes, { flag: "wx", mode: 0o600, flush: true });
+    const check = unseal(key, indexLabel, regularFile(dir, temp.slice(dir.length + 1), MAX_BYTES));
+    if (check.toString() !== JSON.stringify(index)) throw new Error("Archive inventory mismatch.");
+    renameSync(temp, join(dir, manifest));
+    return { frames: index.frames.length, added: index.frames.length - previous, unique, rawBytes, duplicateBytes,
+      packedBytes: packedBytes + bytes.length, writtenBytes: writtenBytes + bytes.length };
   } catch (error) {
-    rmSync(dir, { recursive: true, force: true });
+    if (append) rmSync(temp, { force: true });
+    else rmSync(dir, { recursive: true, force: true });
     throw error;
   }
 }

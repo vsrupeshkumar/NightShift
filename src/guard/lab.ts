@@ -5,13 +5,25 @@ import { Worker } from "node:worker_threads";
 import { readCatalog, view, type Location } from "./catalog.ts";
 import { Governor, Rehearsals } from "./admission.ts";
 import { normalize, type Plan, type Preference, type Search } from "./options.ts";
+import { validateTarget, type Target } from "./causal.ts";
 import type { Replay } from "./replay.ts";
 
-export function parseQuery(body: Record<string, unknown>): Plan | null {
+type Query = Plan & { target?: Target };
+export function parseQuery(body: Record<string, unknown>): Query | null {
   const { through, skip, keep } = body;
-  if (Object.keys(body).length !== 3 || typeof through !== "number" ||
+  if (Object.keys(body).some(k => !["through", "skip", "keep", "target"].includes(k)) || typeof through !== "number" ||
       !Array.isArray(skip) || !Array.isArray(keep)) return null;
-  try { return normalize({ through, skip, keep }); } catch { return null; }
+  try {
+    const plan = normalize({ through, skip, keep });
+    if (body.target === undefined) return plan;
+    if (plan.skip.length !== 1 || plan.keep.length || !body.target || typeof body.target !== "object" ||
+        Object.keys(body.target).some(k => !["path", "symbol", "statement"].includes(k))) return null;
+    const { path, symbol, statement } = body.target as Target;
+    if (typeof path !== "string" || typeof symbol !== "string") return null;
+    const target = { path, symbol, statement };
+    validateTarget(target);
+    return { ...plan, target };
+  } catch { return null; }
 }
 
 type Job = { plan: Plan; preference?: Preference };
@@ -69,9 +81,9 @@ export class GuardLab {
     }
     return { synthetic: !!this.temp, ...view(readCatalog(this.loc)) };
   }
-  async preview(input: Plan, preference?: Preference) {
+  async preview(input: Query, preference?: Preference) {
     if (!this.loc) throw new Error("Load the timeline first.");
-    const plan = normalize(input);
+    const plan = { ...normalize(input), target: input.target };
     const job = { plan, preference };
     return this.queue.submit(preference ? "compare" : "preview", JSON.stringify(job), async () => (await this.work(job)).result!);
   }

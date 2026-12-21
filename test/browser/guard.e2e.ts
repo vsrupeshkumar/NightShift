@@ -68,3 +68,29 @@ test("real archive has no default rollback and never exposes storage paths", asy
     assert.ok(!(await page.locator("#raw").innerText()).includes(input.repo));
   } finally { await room.close(); await browser.close(); }
 });
+
+test("mobile syntax rehearsal narrows one checkpoint and invalidates a changed selection", async () => {
+  const { scenario } = await import("../../scripts/causal-drill.ts");
+  const input = scenario(tempDir("causal-browser-"));
+  const browser = await launch();
+  const room = await startControlRoom({ config: defaultConfig(), guard: new GuardLab(input), labOnly: true, port: 0 });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await page.goto(room.url);
+    await page.getByText("Timeline loaded").waitFor({ timeout: 60000 });
+    await page.getByRole("button", { name: "Remove checkpoint 2" }).click();
+    await page.locator("#depth").selectOption("statement");
+    assert.ok(await page.locator("#play").isDisabled());
+    await page.locator("#source").fill("quote.cjs");
+    await page.locator("#symbol").fill("quote");
+    await page.locator("#play").click();
+    await page.getByText("Rollback verified").waitFor({ timeout: 90000 });
+    const receipt = JSON.parse(await page.locator("#raw").textContent());
+    assert.equal(receipt.partial.statement, 1);
+    assert.equal(receipt.result.exported, false);
+    assert.match(await page.locator("#trace").innerText(), /partially undone/);
+    assert.ok(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"));
+    await page.locator("#statement").fill("2");
+    assert.ok(await page.locator("#save").isHidden());
+  } finally { await room.close(); await browser.close(); }
+});

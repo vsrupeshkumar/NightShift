@@ -9,6 +9,7 @@ export type Location = { state: string; key: string };
 export type Health = { at: string; status: "healthy" | "degraded" | "blocked" | "unavailable";
   intact: string[]; missing: number | null; fragile: number | null };
 export type Frame = {
+  resilience?: { at: string; scenarios: { missing: string; status: string }[]; survives: boolean };
   id: number; agent: string; turn: number; at: string; generation: string; signature: string;
   head: string; ref: string; tree: string; bytes: number; paths: number; health: Health;
 };

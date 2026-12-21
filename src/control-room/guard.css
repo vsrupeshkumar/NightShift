@@ -64,3 +64,7 @@ summary{color:var(--mint);cursor:pointer}
 .choice{background:var(--bg);border-radius:8px;padding:14px;display:flex;flex-direction:column;gap:8px;overflow-wrap:anywhere}
 .choice button{margin-top:auto}
 .choice .warning{color:var(--amber);font-size:13px}
+#scope{border-top:1px solid var(--line);padding-top:12px}
+#scope label:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;color:var(--muted);margin:7px 0}
+#scope input,#scope select{min-width:0;width:57%;padding:8px 10px;background:#0d1419;color:#edf5f4;border:1px solid var(--line);border-radius:8px;font:13px var(--mono)}
+#scope input:focus,#scope select:focus{outline:2px solid var(--mint)}
