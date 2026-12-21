@@ -1,0 +1,73 @@
+# Receipt: Night Order 1 in `test/report.test.js` (attempt 1)
+
+> **Simulated night.** SonarQube and Tirion were stand-ins; this receipt shows the format, not a real fix.
+
+| | |
+|---|---|
+| Verdict | ✅ shipped: passed SonarQube's quality gate, ready for a person to review |
+| In short | Local branch night-shift/2026-12-21/order-1 passed SonarQube's quality gate (6 lines changed; tests green). |
+| Night | 2026-12-21 |
+| Night Order | 1, written 2026-12-21T15:24:01.781Z: Add a test that summarize() counts a refund without listing it when includeRefunds is not set, so the report.js refactor has a safety net. |
+| Branch | `night-shift/2026-12-21/order-1` from base `6859dbb`, commit `a884548` |
+| Pull request | local branch `night-shift/2026-12-21/order-1` (publish mode local) |
+
+## 1. Fix (Fixer: Tirion, supervised by Omega)
+
+- Command: `node <tirion-standin.ts> --delay-ms 1500 --prompt "Carry out the one Night Order described below with the smallest safe change. Do not commit, push or open a pull request." --cd <worktree> --access workspace --prompt-permission-mode fail-on-ask --format result-json --timeout 120 -o <answer-file>`
+- Ended: `completed` (exit 0, outcome `completed`) after 2s, session `standin-64324`
+
+Tirion's note:
+
+> Added a test to test/report.test.js that pins down how summarize() reports a refund when includeRefunds is not set: counted, not listed. No code under test changed.
+
+## 2. Inspection (Inspector)
+
+- Scope: `test/report.test.js` +6 −0; 6 lines in all (limits: 1 file, 40 lines, tests only in `test/report.test.js`, no protected paths)
+- Tests on the base branch: ✅ 8 passed, 0 failed (`/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node --test`, 0s)
+- Tests with the fix: ✅ 9 passed, 0 failed (`/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node --test`, 0s)
+- SonarSource's rules on this machine: no new issues (eslint-plugin-sonarjs 4.2.3, no network)
+- Verdict: accepted
+
+## 3. Explanation (Scribe: offline writer (no model))
+
+_Simulated night: SonarQube and Tirion were stand-ins._
+
+**What was ordered.** Night Order 1 at `test/report.test.js`: Add a test that summarize() counts a refund without listing it when includeRefunds is not set, so the report.js refactor has a safety net.
+
+**What changed.** Tirion edited `test/report.test.js` (+6 −0), 6 lines in all. Its note: "Added a test to test/report.test.js that pins down how summarize() reports a refund when includeRefunds is not set: counted, not listed. No code under test changed."
+
+**What is proven.** The tests (`/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node --test`) passed before and after the change. Only allowed files changed, within the size limit. SonarSource's rules, run on this machine (eslint-plugin-sonarjs 4.2.3: no new issues).
+
+**What is not proven yet.** SonarQube's quality gate on this pull request decides whether it is ready. Night Shift never merges; a person does.
+
+## 4. Publication (Courier)
+
+- Commit `a884548` with `Night-Shift-*` trailers on `night-shift/2026-12-21/order-1`; local branch `night-shift/2026-12-21/order-1` (publish mode local)
+- Night Shift never merges. A person does, after SonarQube's gate passes.
+
+## 5. SonarQube quality gate
+
+**OK**: Quality gate passed. (checked 2026-12-21T15:24:12.309Z)
+
+| Metric | Status | Value | Limit |
+|---|---|---|---|
+| new_violations | OK | 0 | GT 0 |
+
+## Diff
+
+```diff
+diff --git a/test/report.test.js b/test/report.test.js
+index fbfef0a..c04f612 100644
+--- a/test/report.test.js
++++ b/test/report.test.js
+@@ -15,3 +15,9 @@ test("summarize sorts orders into lines and counts refunds", () => {
+   assert.deepEqual(result.lines, ["big express 1", "small 2", "refund 3", "waiting 4 A"]);
+   assert.equal(result.refunds, 1);
+ });
++
++test("summarize counts a refund without listing it when includeRefunds is not set", () => {
++  const result = summarize([{ id: 5, status: "refunded" }]);
++  assert.deepEqual(result.lines, []);
++  assert.equal(result.refunds, 1);
++});
+```

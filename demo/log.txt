@@ -1,0 +1,84 @@
+
+======== Night 2026-12-21: crew on shift 2026-12-21 15:24:05 +00:00 (pid 63852) ========
+
+15:24:05  Watchman    On shift until 2026-12-21 15:54:05 +00:00 (30m00s). Project patient, base main, publish mode local. SIMULATED: SonarQube and Tirion are stand-ins.
+15:24:06  Inspector   Running the tests on main (6859dbb) for a baseline.
+15:24:06  Inspector   Baseline: green, 8 passed, 0 failed in 0s.
+15:24:06  Dispatcher  7 open issues and 1 Night Order; picked 5 for 14 of 20 risk points, left 3 for reasons in the report.
+15:24:06  Dispatcher    1. Order 1 in test/report.test.js risk 4: Add a test that summarize() counts a refund without listing it when includeRefunds is not set, so the report.js refactor has a safety net.
+15:24:06  Dispatcher    2. S1481 in src/cart.js:2 [MINOR] risk 2, trust 0.50: Remove the declaration of the unused 'currency' variable.
+15:24:06  Dispatcher    3. S1126 in src/discounts.js:2 [MINOR] risk 2, trust 0.50: Replace this if-then-else flow by a single return statement.
+15:24:06  Dispatcher    4. S3358 in src/shipping.js:2 [MAJOR] risk 3, trust 0.50: Extract this nested ternary operation into an independent statement.
+15:24:06  Dispatcher    5. S2486 in src/settings.js:9 [MINOR] risk 3, trust 0.50: Handle this exception or don't catch it at all.
+15:24:06  Dispatcher    Benched rule javascript:S3776: trust 0.20 after 3 judged attempts.
+15:24:06  Watchman    Starting Order 1 in test/report.test.js: Add a test that summarize() counts a refund without listing it when includeRefunds is not set, so the report.js refactor has a safety net.
+15:24:06  Dispatcher  Briefed Tirion on Order 1 in test/report.test.js.
+15:24:06  Fixer       Tirion is on Order 1 in test/report.test.js (time limit 2m00s).
+15:24:08  Fixer       Tirion finished after 2s (exit 0, completed).
+15:24:09  Inspector   Accepted: test/report.test.js (6 lines changed), tests 9 passed, 0 failed; SonarSource's analyzer: no new issues.
+15:24:09  Scribe      Wrote the explanation (offline writer (no model)).
+15:24:09  Courier     Committed a884548 on night-shift/2026-12-21/order-1.
+15:24:09  Courier     Kept the fix on local branch night-shift/2026-12-21/order-1 (publish mode local).
+15:24:09  Inspector   Waiting for SonarQube's quality gate on branch night-shift/2026-12-21/order-1 (up to 2 min).
+15:24:12  Inspector   SonarQube's quality gate on branch night-shift/2026-12-21/order-1: OK. Quality gate passed.
+15:24:12  Dispatcher  Order 1 in test/report.test.js: shipped. Local branch night-shift/2026-12-21/order-1 passed SonarQube's quality gate (6 lines changed; tests green).
+15:24:12  Watchman    Starting S1481 in src/cart.js:2: Remove the declaration of the unused 'currency' variable.
+15:24:12  Dispatcher  Briefed Tirion on S1481 in src/cart.js:2.
+15:24:12  Fixer       Tirion is on S1481 in src/cart.js:2 (time limit 2m00s).
+15:24:13  Fixer       Tirion finished after 2s (exit 0, completed).
+15:24:14  Inspector   Accepted: src/cart.js (1 line changed), tests 8 passed, 0 failed; SonarSource's analyzer: the issue is gone; no new issues; 2 fewer in all.
+15:24:14  Scribe      Wrote the explanation (offline writer (no model)).
+15:24:14  Courier     Committed 40f1153 on night-shift/2026-12-21/S1481-Demo01.
+15:24:14  Courier     Kept the fix on local branch night-shift/2026-12-21/S1481-Demo01 (publish mode local).
+15:24:14  Inspector   Waiting for SonarQube's quality gate on branch night-shift/2026-12-21/S1481-Demo01 (up to 2 min).
+15:24:21  Lineman     The line is down (SonarQube did not answer /api/project_branches/list: fetch failed). The crew keeps working on this machine and holds back what has to go out.
+15:24:21  Inspector   SonarQube cannot be reached for branch night-shift/2026-12-21/S1481-Demo01's gate; the crew asks again when the line is back.
+15:24:21  Dispatcher  S1481 in src/cart.js:2: held. Local branch night-shift/2026-12-21/S1481-Demo01 is ready, but SonarQube could not be reached for its gate; the crew asks again when the line is back.
+15:24:21  Watchman    Starting S1126 in src/discounts.js:2: Replace this if-then-else flow by a single return statement.
+15:24:21  Dispatcher  Briefed Tirion on S1126 in src/discounts.js:2.
+15:24:21  Fixer       Tirion is on S1126 in src/discounts.js:2 (time limit 2m00s).
+15:24:23  Fixer       Tirion finished after 2s (exit 0, completed).
+15:24:23  Inspector   Accepted: src/discounts.js (6 lines changed), tests 8 passed, 0 failed; SonarSource's analyzer: the issue is gone; no new issues; 1 fewer in all.
+15:24:23  Scribe      Wrote the explanation (offline writer (no model)).
+15:24:23  Courier     Committed 989352f on night-shift/2026-12-21/S1126-Demo02.
+15:24:23  Courier     Kept the fix on local branch night-shift/2026-12-21/S1126-Demo02 (publish mode local).
+15:24:23  Inspector   Waiting for SonarQube's quality gate on branch night-shift/2026-12-21/S1126-Demo02 (up to 2 min).
+15:24:23  Inspector   SonarQube cannot be reached for branch night-shift/2026-12-21/S1126-Demo02's gate; the crew asks again when the line is back.
+15:24:23  Dispatcher  S1126 in src/discounts.js:2: held. Local branch night-shift/2026-12-21/S1126-Demo02 is ready, but SonarQube could not be reached for its gate; the crew asks again when the line is back.
+15:24:23  Lineman     The line is back after 9s; what the crew held goes out next.
+15:24:23  Inspector   Waiting for SonarQube's quality gate on the released branch night-shift/2026-12-21/S1481-Demo01 (up to 2 min).
+15:24:27  Courier     S1481 in src/cart.js:2: released; SonarQube's gate OK, now shipped.
+15:24:27  Inspector   Waiting for SonarQube's quality gate on the released branch night-shift/2026-12-21/S1126-Demo02 (up to 2 min).
+15:24:27  Courier     S1126 in src/discounts.js:2: released; SonarQube's gate OK, now shipped.
+15:24:27  Watchman    Starting S3358 in src/shipping.js:2: Extract this nested ternary operation into an independent statement.
+15:24:27  Dispatcher  Briefed Tirion on S3358 in src/shipping.js:2.
+15:24:27  Fixer       Tirion is on S3358 in src/shipping.js:2 (time limit 2m00s).
+15:24:28  Fixer       Tirion finished after 2s (exit 0, completed).
+15:24:29  Inspector   Accepted: src/shipping.js (6 lines changed), tests 8 passed, 0 failed; SonarSource's analyzer: the issue is gone; no new issues; 2 fewer in all.
+15:24:29  Scribe      Wrote the explanation (offline writer (no model)).
+15:24:29  Courier     Committed 14efe73 on night-shift/2026-12-21/S3358-Demo03.
+15:24:29  Courier     Kept the fix on local branch night-shift/2026-12-21/S3358-Demo03 (publish mode local).
+15:24:29  Inspector   Waiting for SonarQube's quality gate on branch night-shift/2026-12-21/S3358-Demo03 (up to 2 min).
+15:24:33  Inspector   SonarQube's quality gate on branch night-shift/2026-12-21/S3358-Demo03: ERROR. Quality gate failed: new_violations 1 (limit GT 0).
+15:24:33  Dispatcher  S3358 in src/shipping.js:2: gate-failed. Local branch night-shift/2026-12-21/S3358-Demo03 failed SonarQube's quality gate: Quality gate failed: new_violations 1 (limit GT 0).
+15:24:33  Dispatcher  SonarQube found 1 new issue in the fix for S3358 in src/shipping.js:2 (S3504 at src/shipping.js:2); sending Tirion back for repair attempt 2.
+15:24:33  Dispatcher  Briefed Tirion on S3358 in src/shipping.js:2 (repair attempt 2: 1 new issue to fix too).
+15:24:33  Fixer       Tirion is on S3358 in src/shipping.js:2 (time limit 2m00s).
+15:24:34  Fixer       Tirion finished after 2s (exit 0, completed).
+15:24:35  Inspector   Accepted: src/shipping.js (6 lines changed), tests 8 passed, 0 failed; SonarSource's analyzer: the issue is gone; no new issues; 2 fewer in all.
+15:24:35  Scribe      Wrote the explanation (offline writer (no model)).
+15:24:35  Courier     Committed cdece70 on night-shift/2026-12-21/S3358-Demo03.
+15:24:35  Courier     Kept the fix on local branch night-shift/2026-12-21/S3358-Demo03 (publish mode local).
+15:24:35  Inspector   Waiting for SonarQube's quality gate on branch night-shift/2026-12-21/S3358-Demo03 (up to 2 min).
+15:24:38  Inspector   SonarQube's quality gate on branch night-shift/2026-12-21/S3358-Demo03: OK. Quality gate passed.
+15:24:38  Dispatcher  S3358 in src/shipping.js:2: shipped. Local branch night-shift/2026-12-21/S3358-Demo03 passed SonarQube's quality gate (6 lines changed; tests green).
+15:24:38  Watchman    Starting S2486 in src/settings.js:9: Handle this exception or don't catch it at all.
+15:24:38  Dispatcher  Briefed Tirion on S2486 in src/settings.js:9.
+15:24:38  Fixer       Tirion is on S2486 in src/settings.js:9 (time limit 2m00s).
+15:24:40  Fixer       Tirion finished after 2s (exit 0, completed).
+15:24:41  Inspector   Rejected: the tests went from green to red (7 passed, 1 failed); SonarSource's analyzer on this machine found 2 new issues in the change (S1854 at src/settings.js:6, S2737 at src/settings.js:9).
+15:24:41  Scribe      Wrote the explanation (offline writer (no model)).
+15:24:41  Dispatcher  S2486 in src/settings.js:9: rejected. Inspector rejected the change: the tests went from green to red (7 passed, 1 failed); SonarSource's analyzer on this machine found 2 new issues in the change (S1854 at src/settings.js:6, S2737 at src/settings.js:9).
+15:24:41  Watchman    Patrol 1: nothing new. 4 ready for review, 0 waiting for SonarQube, 0 merged.
+15:24:41  Watchman    Writing the morning handover.
+15:24:41  Watchman    Handover written: report.html. Off shift.

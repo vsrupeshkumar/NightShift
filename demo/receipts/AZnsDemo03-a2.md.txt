@@ -1,0 +1,81 @@
+# Receipt: `javascript:S3358` in `src/shipping.js:2` (attempt 2)
+
+> **Simulated night.** SonarQube and Tirion were stand-ins; this receipt shows the format, not a real fix.
+
+| | |
+|---|---|
+| Verdict | ✅ shipped: passed SonarQube's quality gate, ready for a person to review |
+| In short | Local branch night-shift/2026-12-21/S3358-Demo03 passed SonarQube's quality gate (6 lines changed; tests green). |
+| Night | 2026-12-21 |
+| SonarQube issue | [AZnsDemo03] (simulated): MAJOR code smell, Extract this nested ternary operation into an independent statement. |
+| Rule | `javascript:S3358` Ternary operators should not be nested |
+| Branch | `night-shift/2026-12-21/S3358-Demo03` from base `6859dbb`, commit `cdece70` |
+| Pull request | local branch `night-shift/2026-12-21/S3358-Demo03` (publish mode local) |
+
+## 0. Why this is a repair
+
+SonarQube found new issues in the previous attempt's pull request:
+
+- `javascript:S3504` at `src/shipping.js:2`: Unexpected var, use let or const instead.
+
+## 1. Fix (Fixer: Tirion, supervised by Omega)
+
+- Command: `node <tirion-standin.ts> --delay-ms 1500 --prompt "Fix the one SonarQube issue described below with the smallest safe change. Do not commit, push or open a pull request." --cd <worktree> --access workspace --prompt-permission-mode fail-on-ask --format result-json --timeout 120 -o <answer-file>`
+- Ended: `completed` (exit 0, outcome `completed`) after 2s, session `standin-69250`
+
+Tirion's note:
+
+> Declared `heavy` with const instead of var, as SonarQube asked; the nested ternary stays untangled.
+
+## 2. Inspection (Inspector)
+
+- Scope: `src/shipping.js` +5 −1; 6 lines in all (limits: 1 file, 40 lines, no tests, no protected paths)
+- Tests on the base branch: ✅ 8 passed, 0 failed (`/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node --test`, 0s)
+- Tests with the fix: ✅ 8 passed, 0 failed (`/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node --test`, 1s)
+- SonarSource's rules on this machine: the issue is gone; no new issues; 2 fewer in all (eslint-plugin-sonarjs 4.2.3, no network)
+- Verdict: accepted
+
+## 3. Explanation (Scribe: offline writer (no model))
+
+_Simulated night: SonarQube and Tirion were stand-ins._
+
+**What SonarQube flagged.** `javascript:S3358` (Ternary operators should not be nested) at `src/shipping.js:2`: Extract this nested ternary operation into an independent statement.
+
+**Repair attempt 2.** SonarQube found 1 new issue in the previous attempt (`javascript:S3504` at `src/shipping.js:2`); this attempt fixes it too.
+
+**What changed.** Tirion edited `src/shipping.js` (+5 −1), 6 lines in all. Its note: "Declared `heavy` with const instead of var, as SonarQube asked; the nested ternary stays untangled."
+
+**What is proven.** The tests (`/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node --test`) passed before and after the change. Only allowed files changed, within the size limit. SonarSource's rules, run on this machine (eslint-plugin-sonarjs 4.2.3: the issue is gone; no new issues; 2 fewer in all).
+
+**What is not proven yet.** SonarQube's quality gate on this pull request decides whether it is ready. Night Shift never merges; a person does.
+
+## 4. Publication (Courier)
+
+- Commit `cdece70` with `Night-Shift-*` trailers on `night-shift/2026-12-21/S3358-Demo03`; local branch `night-shift/2026-12-21/S3358-Demo03` (publish mode local)
+- Night Shift never merges. A person does, after SonarQube's gate passes.
+
+## 5. SonarQube quality gate
+
+**OK**: Quality gate passed. (checked 2026-12-21T15:24:38.725Z)
+
+| Metric | Status | Value | Limit |
+|---|---|---|---|
+| new_violations | OK | 0 | GT 0 |
+
+## Diff
+
+```diff
+diff --git a/src/shipping.js b/src/shipping.js
+index 358c14a..48eedb2 100644
+--- a/src/shipping.js
++++ b/src/shipping.js
+@@ -1,3 +1,7 @@
+ export function shippingCost(weightKg, express) {
+-  return express ? (weightKg > 10 ? 25 : 15) : weightKg > 10 ? 12 : 5;
++  const heavy = weightKg > 10;
++  if (express) {
++    return heavy ? 25 : 15;
++  }
++  return heavy ? 12 : 5;
+ }
+```

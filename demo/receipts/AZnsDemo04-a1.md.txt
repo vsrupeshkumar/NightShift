@@ -1,0 +1,68 @@
+# Receipt: `javascript:S2486` in `src/settings.js:9` (attempt 1)
+
+> **Simulated night.** SonarQube and Tirion were stand-ins; this receipt shows the format, not a real fix.
+
+| | |
+|---|---|
+| Verdict | 🛑 rejected by the Inspector; nothing was pushed |
+| In short | Inspector rejected the change: the tests went from green to red (7 passed, 1 failed); SonarSource's analyzer on this machine found 2 new issues in the change (S1854 at src/settings.js:6, S2737 at src/settings.js:9). |
+| Night | 2026-12-21 |
+| SonarQube issue | [AZnsDemo04] (simulated): MINOR code smell, Handle this exception or don't catch it at all. |
+| Rule | `javascript:S2486` Exceptions should not be ignored |
+| Branch | `night-shift/2026-12-21/S2486-Demo04` from base `6859dbb` |
+| Pull request | none |
+
+## 1. Fix (Fixer: Tirion, supervised by Omega)
+
+- Command: `node <tirion-standin.ts> --delay-ms 1500 --prompt "Fix the one SonarQube issue described below with the smallest safe change. Do not commit, push or open a pull request." --cd <worktree> --access workspace --prompt-permission-mode fail-on-ask --format result-json --timeout 120 -o <answer-file>`
+- Ended: `completed` (exit 0, outcome `completed`) after 2s, session `standin-70205`
+
+Tirion's note:
+
+> The catch block in src/settings.js now rethrows the error instead of swallowing it, so failures are no longer hidden.
+
+## 2. Inspection (Inspector)
+
+- Scope: `src/settings.js` +1 −0; 1 line in all (limits: 1 file, 40 lines, no tests, no protected paths)
+- Tests on the base branch: ✅ 8 passed, 0 failed (`/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node --test`, 0s)
+- Tests with the fix: ❌ 7 passed, 1 failed (`/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node --test`, 1s)
+- SonarSource's rules on this machine: the analyzer does not see the issue itself, so SonarQube's gate decides whether it is fixed; 2 new issues (eslint-plugin-sonarjs 4.2.3, no network)
+- Verdict: rejected, because the tests went from green to red (7 passed, 1 failed); SonarSource's analyzer on this machine found 2 new issues in the change (S1854 at src/settings.js:6, S2737 at src/settings.js:9)
+
+## 3. Explanation (Scribe: offline writer (no model))
+
+_Simulated night: SonarQube and Tirion were stand-ins._
+
+**What went wrong.** The Inspector rejected this attempt: the tests went from green to red (7 passed, 1 failed); SonarSource's analyzer on this machine found 2 new issues in the change (S1854 at src/settings.js:6, S2737 at src/settings.js:9). Nothing was committed or pushed.
+
+**The issue.** SonarQube rule `javascript:S2486` (minor code smell) at `src/settings.js:9`: Handle this exception or don't catch it at all.
+
+**What Tirion tried.** It finished with status `completed` after 2s and changed `src/settings.js` (+1 −0). Its note: "The catch block in src/settings.js now rethrows the error instead of swallowing it, so failures are no longer hidden."
+
+**Next.** This one needs a person. The crew lowered its trust in this rule, so it will be more careful with it.
+
+## 4. Publication (Courier)
+
+- Nothing was committed: the Inspector did not accept the change.
+- Night Shift never merges. A person does, after SonarQube's gate passes.
+
+## 5. SonarQube quality gate
+
+**NONE**: Nothing was published, so there is nothing for SonarQube to judge. (checked 2026-12-21T15:24:41.384Z)
+
+## Diff
+
+```diff
+diff --git a/src/settings.js b/src/settings.js
+index 38ccfc6..c486a0a 100644
+--- a/src/settings.js
++++ b/src/settings.js
+@@ -7,6 +7,7 @@ export function loadSettings(path) {
+   try {
+     settings = { ...DEFAULTS, ...JSON.parse(readFileSync(path, "utf8")) };
+   } catch (error) {
++    throw error;
+   }
+   return settings;
+ }
+```

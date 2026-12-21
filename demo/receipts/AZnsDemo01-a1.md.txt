@@ -1,0 +1,66 @@
+# Receipt: `javascript:S1481` in `src/cart.js:2` (attempt 1)
+
+> **Simulated night.** SonarQube and Tirion were stand-ins; this receipt shows the format, not a real fix.
+
+| | |
+|---|---|
+| Verdict | 📦 held on this machine: the line was down; it goes out when the line is back |
+| In short | Local branch night-shift/2026-12-21/S1481-Demo01 is ready, but SonarQube could not be reached for its gate; the crew asks again when the line is back. |
+| Night | 2026-12-21 |
+| SonarQube issue | [AZnsDemo01] (simulated): MINOR code smell, Remove the declaration of the unused 'currency' variable. |
+| Rule | `javascript:S1481` Unused local variables should be removed |
+| Branch | `night-shift/2026-12-21/S1481-Demo01` from base `6859dbb`, commit `40f1153` |
+| Pull request | local branch `night-shift/2026-12-21/S1481-Demo01` (publish mode local) |
+
+## 1. Fix (Fixer: Tirion, supervised by Omega)
+
+- Command: `node <tirion-standin.ts> --delay-ms 1500 --prompt "Fix the one SonarQube issue described below with the smallest safe change. Do not commit, push or open a pull request." --cd <worktree> --access workspace --prompt-permission-mode fail-on-ask --format result-json --timeout 120 -o <answer-file>`
+- Ended: `completed` (exit 0, outcome `completed`) after 2s, session `standin-64705`
+
+Tirion's note:
+
+> Removed the unused `currency` declaration in src/cart.js. Nothing read it, so behaviour is unchanged.
+
+## 2. Inspection (Inspector)
+
+- Scope: `src/cart.js` +0 −1; 1 line in all (limits: 1 file, 40 lines, no tests, no protected paths)
+- Tests on the base branch: ✅ 8 passed, 0 failed (`/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node --test`, 0s)
+- Tests with the fix: ✅ 8 passed, 0 failed (`/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node --test`, 0s)
+- SonarSource's rules on this machine: the issue is gone; no new issues; 2 fewer in all (eslint-plugin-sonarjs 4.2.3, no network)
+- Verdict: accepted
+
+## 3. Explanation (Scribe: offline writer (no model))
+
+_Simulated night: SonarQube and Tirion were stand-ins._
+
+**What SonarQube flagged.** `javascript:S1481` (Unused local variables should be removed) at `src/cart.js:2`: Remove the declaration of the unused 'currency' variable.
+
+**What changed.** Tirion edited `src/cart.js` (+0 −1), 1 line in all. Its note: "Removed the unused `currency` declaration in src/cart.js. Nothing read it, so behaviour is unchanged."
+
+**What is proven.** The tests (`/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node --test`) passed before and after the change. Only allowed files changed, within the size limit. SonarSource's rules, run on this machine (eslint-plugin-sonarjs 4.2.3: the issue is gone; no new issues; 2 fewer in all).
+
+**What is not proven yet.** SonarQube's quality gate on this pull request decides whether it is ready. Night Shift never merges; a person does.
+
+## 4. Publication (Courier)
+
+- Commit `40f1153` with `Night-Shift-*` trailers on `night-shift/2026-12-21/S1481-Demo01`; local branch `night-shift/2026-12-21/S1481-Demo01` (publish mode local)
+- Night Shift never merges. A person does, after SonarQube's gate passes.
+
+## 5. SonarQube quality gate
+
+**PENDING**: SonarQube could not be reached: SonarQube did not answer /api/project_branches/list: fetch failed (checked 2026-12-21T15:24:21.332Z)
+
+## Diff
+
+```diff
+diff --git a/src/cart.js b/src/cart.js
+index 67d4959..599899b 100644
+--- a/src/cart.js
++++ b/src/cart.js
+@@ -1,5 +1,4 @@
+ export function cartTotal(items, taxRate) {
+-  const currency = "EUR";
+   let total = 0;
+   for (const item of items) {
+     total += item.price * item.quantity;
+```

@@ -1,0 +1,71 @@
+# Receipt: `javascript:S1126` in `src/discounts.js:2` (attempt 1)
+
+> **Simulated night.** SonarQube and Tirion were stand-ins; this receipt shows the format, not a real fix.
+
+| | |
+|---|---|
+| Verdict | 📦 held on this machine: the line was down; it goes out when the line is back |
+| In short | Local branch night-shift/2026-12-21/S1126-Demo02 is ready, but SonarQube could not be reached for its gate; the crew asks again when the line is back. |
+| Night | 2026-12-21 |
+| SonarQube issue | [AZnsDemo02] (simulated): MINOR code smell, Replace this if-then-else flow by a single return statement. |
+| Rule | `javascript:S1126` Return of boolean expressions should not be wrapped into an "if-then-else" statement |
+| Branch | `night-shift/2026-12-21/S1126-Demo02` from base `6859dbb`, commit `989352f` |
+| Pull request | local branch `night-shift/2026-12-21/S1126-Demo02` (publish mode local) |
+
+## 1. Fix (Fixer: Tirion, supervised by Omega)
+
+- Command: `node <tirion-standin.ts> --delay-ms 1500 --prompt "Fix the one SonarQube issue described below with the smallest safe change. Do not commit, push or open a pull request." --cd <worktree> --access workspace --prompt-permission-mode fail-on-ask --format result-json --timeout 120 -o <answer-file>`
+- Ended: `completed` (exit 0, outcome `completed`) after 2s, session `standin-66021`
+
+Tirion's note:
+
+> Returned the condition directly instead of an if-else that returns true or false, in src/discounts.js. Same result for every input.
+
+## 2. Inspection (Inspector)
+
+- Scope: `src/discounts.js` +1 −5; 6 lines in all (limits: 1 file, 40 lines, no tests, no protected paths)
+- Tests on the base branch: ✅ 8 passed, 0 failed (`/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node --test`, 0s)
+- Tests with the fix: ✅ 8 passed, 0 failed (`/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node --test`, 0s)
+- SonarSource's rules on this machine: the issue is gone; no new issues; 1 fewer in all (eslint-plugin-sonarjs 4.2.3, no network)
+- Verdict: accepted
+
+## 3. Explanation (Scribe: offline writer (no model))
+
+_Simulated night: SonarQube and Tirion were stand-ins._
+
+**What SonarQube flagged.** `javascript:S1126` (Return of boolean expressions should not be wrapped into an "if-then-else" statement) at `src/discounts.js:2`: Replace this if-then-else flow by a single return statement.
+
+**What changed.** Tirion edited `src/discounts.js` (+1 −5), 6 lines in all. Its note: "Returned the condition directly instead of an if-else that returns true or false, in src/discounts.js. Same result for every input."
+
+**What is proven.** The tests (`/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node --test`) passed before and after the change. Only allowed files changed, within the size limit. SonarSource's rules, run on this machine (eslint-plugin-sonarjs 4.2.3: the issue is gone; no new issues; 1 fewer in all).
+
+**What is not proven yet.** SonarQube's quality gate on this pull request decides whether it is ready. Night Shift never merges; a person does.
+
+## 4. Publication (Courier)
+
+- Commit `989352f` with `Night-Shift-*` trailers on `night-shift/2026-12-21/S1126-Demo02`; local branch `night-shift/2026-12-21/S1126-Demo02` (publish mode local)
+- Night Shift never merges. A person does, after SonarQube's gate passes.
+
+## 5. SonarQube quality gate
+
+**PENDING**: SonarQube could not be reached: The line is down (since 2026-12-21T15:24:14.307Z); not calling out. (checked 2026-12-21T15:24:23.555Z)
+
+## Diff
+
+```diff
+diff --git a/src/discounts.js b/src/discounts.js
+index c27352d..94fc8af 100644
+--- a/src/discounts.js
++++ b/src/discounts.js
+@@ -1,9 +1,5 @@
+ export function isEligibleForDiscount(customer) {
+-  if (customer.orders >= 5 && !customer.blocked) {
+-    return true;
+-  } else {
+-    return false;
+-  }
++  return customer.orders >= 5 && !customer.blocked;
+ }
+ 
+ export function discountRate(customer) {
+```

@@ -1,0 +1,417 @@
+{
+  "project": "patient",
+  "now": "2026-12-21T15:24:41.451Z",
+  "night": {
+    "id": "2026-12-21",
+    "phase": "done",
+    "simulated": true,
+    "startedAt": "2026-12-21T15:24:05.255Z",
+    "endAt": "2026-12-21T15:54:05.255Z",
+    "finishedAt": "2026-12-21T15:24:41.451Z",
+    "line": {
+      "down": false,
+      "since": null,
+      "outages": 1,
+      "reason": null
+    },
+    "crew": {
+      "processes": 1,
+      "restarts": 0,
+      "running": false
+    },
+    "drills": 0,
+    "plan": {
+      "sentence": "The Dispatcher read 7 open issues from SonarQube and 1 Night Order, and picked 5 within the risk budget (14 of 20 points).",
+      "considered": 7,
+      "orders": 1,
+      "budget": {
+        "total": 20,
+        "used": 14
+      },
+      "source": "SonarQube",
+      "skipped": [
+        {
+          "label": "S3776 in src/report.js:1",
+          "reason": "rule benched: trust 0.20 after 3 judged attempts (0 good, 3 bad)"
+        },
+        {
+          "label": "S1481 in vendor/legacy.js:2",
+          "reason": "vendor/legacy.js is outside the paths the crew may touch"
+        },
+        {
+          "label": "S1854 in src/cart.js:11",
+          "reason": "another fix in src/cart.js comes first (at most 1 per file a night, so PRs do not conflict)"
+        }
+      ]
+    },
+    "items": [
+      {
+        "key": "order-1",
+        "label": "Order 1 in test/report.test.js",
+        "rule": "Night Order 1",
+        "order": 1,
+        "status": "shipped",
+        "statusText": "✅ ready for review",
+        "attempts": 1,
+        "risk": 4,
+        "file": "test/report.test.js",
+        "line": null,
+        "attemptSeconds": [
+          2
+        ],
+        "note": "Local branch night-shift/2026-12-21/order-1 passed SonarQube's quality gate (6 lines changed; tests green).",
+        "pr": {
+          "label": "branch night-shift/2026-12-21/order-1",
+          "url": null,
+          "branch": "night-shift/2026-12-21/order-1"
+        },
+        "gate": "OK",
+        "receipt": "order-1-a1.md.txt"
+      },
+      {
+        "key": "AZnsDemo01",
+        "label": "S1481 in src/cart.js:2",
+        "rule": "javascript:S1481",
+        "order": null,
+        "status": "shipped",
+        "statusText": "✅ ready for review",
+        "attempts": 1,
+        "risk": 2,
+        "file": "src/cart.js",
+        "line": 2,
+        "attemptSeconds": [
+          2
+        ],
+        "note": "Released once the line was back. SonarQube: Quality gate passed.",
+        "pr": {
+          "label": "branch night-shift/2026-12-21/S1481-Demo01",
+          "url": null,
+          "branch": "night-shift/2026-12-21/S1481-Demo01"
+        },
+        "gate": "OK",
+        "receipt": "AZnsDemo01-a1.md.txt"
+      },
+      {
+        "key": "AZnsDemo02",
+        "label": "S1126 in src/discounts.js:2",
+        "rule": "javascript:S1126",
+        "order": null,
+        "status": "shipped",
+        "statusText": "✅ ready for review",
+        "attempts": 1,
+        "risk": 2,
+        "file": "src/discounts.js",
+        "line": 2,
+        "attemptSeconds": [
+          2
+        ],
+        "note": "Released once the line was back. SonarQube: Quality gate passed.",
+        "pr": {
+          "label": "branch night-shift/2026-12-21/S1126-Demo02",
+          "url": null,
+          "branch": "night-shift/2026-12-21/S1126-Demo02"
+        },
+        "gate": "OK",
+        "receipt": "AZnsDemo02-a1.md.txt"
+      },
+      {
+        "key": "AZnsDemo03",
+        "label": "S3358 in src/shipping.js:2",
+        "rule": "javascript:S3358",
+        "order": null,
+        "status": "shipped",
+        "statusText": "✅ ready for review",
+        "attempts": 2,
+        "risk": 3,
+        "file": "src/shipping.js",
+        "line": 2,
+        "attemptSeconds": [
+          2,
+          2
+        ],
+        "note": "Local branch night-shift/2026-12-21/S3358-Demo03 passed SonarQube's quality gate (6 lines changed; tests green).",
+        "pr": {
+          "label": "branch night-shift/2026-12-21/S3358-Demo03",
+          "url": null,
+          "branch": "night-shift/2026-12-21/S3358-Demo03"
+        },
+        "gate": "OK",
+        "receipt": "AZnsDemo03-a2.md.txt"
+      },
+      {
+        "key": "AZnsDemo04",
+        "label": "S2486 in src/settings.js:9",
+        "rule": "javascript:S2486",
+        "order": null,
+        "status": "rejected",
+        "statusText": "🛑 rejected by Inspector",
+        "attempts": 1,
+        "risk": 3,
+        "file": "src/settings.js",
+        "line": 9,
+        "attemptSeconds": [
+          2
+        ],
+        "note": "Inspector rejected the change: the tests went from green to red (7 passed, 1 failed); SonarSource's analyzer on this machine found 2 new issues in the change (S1854 at src/settings.js:6, S2737 at src/settings.js:9).",
+        "pr": null,
+        "gate": null,
+        "receipt": "AZnsDemo04-a1.md.txt"
+      }
+    ],
+    "report": true
+  },
+  "orders": [
+    {
+      "id": 1,
+      "text": "Add a test that summarize() counts a refund without listing it when includeRefunds is not set, so the report.js refactor has a safety net.",
+      "path": "test/report.test.js",
+      "line": null,
+      "createdAt": "2026-12-21T15:24:01.781Z",
+      "status": "planned",
+      "statusText": "shipped (night 2026-12-21, branch night-shift/2026-12-21/order-1)",
+      "cancellable": false
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-21T15:24:23.555Z",
+      "actor": "Inspector",
+      "kind": "gate-wait",
+      "message": "Waiting for SonarQube's quality gate on branch night-shift/2026-12-21/S1126-Demo02 (up to 2 min)."
+    },
+    {
+      "at": "2026-12-21T15:24:23.555Z",
+      "actor": "Inspector",
+      "kind": "gate-offline",
+      "message": "SonarQube cannot be reached for branch night-shift/2026-12-21/S1126-Demo02's gate; the crew asks again when the line is back."
+    },
+    {
+      "at": "2026-12-21T15:24:23.583Z",
+      "actor": "Dispatcher",
+      "kind": "verdict-held",
+      "message": "S1126 in src/discounts.js:2: held. Local branch night-shift/2026-12-21/S1126-Demo02 is ready, but SonarQube could not be reached for its gate; the crew asks again when the line is back."
+    },
+    {
+      "at": "2026-12-21T15:24:23.603Z",
+      "actor": "Lineman",
+      "kind": "line-up",
+      "message": "The line is back after 9s; what the crew held goes out next."
+    },
+    {
+      "at": "2026-12-21T15:24:23.605Z",
+      "actor": "Inspector",
+      "kind": "gate-wait",
+      "message": "Waiting for SonarQube's quality gate on the released branch night-shift/2026-12-21/S1481-Demo01 (up to 2 min)."
+    },
+    {
+      "at": "2026-12-21T15:24:27.082Z",
+      "actor": "Courier",
+      "kind": "released",
+      "message": "S1481 in src/cart.js:2: released; SonarQube's gate OK, now shipped."
+    },
+    {
+      "at": "2026-12-21T15:24:27.083Z",
+      "actor": "Inspector",
+      "kind": "gate-wait",
+      "message": "Waiting for SonarQube's quality gate on the released branch night-shift/2026-12-21/S1126-Demo02 (up to 2 min)."
+    },
+    {
+      "at": "2026-12-21T15:24:27.209Z",
+      "actor": "Courier",
+      "kind": "released",
+      "message": "S1126 in src/discounts.js:2: released; SonarQube's gate OK, now shipped."
+    },
+    {
+      "at": "2026-12-21T15:24:27.209Z",
+      "actor": "Watchman",
+      "kind": "item-start",
+      "message": "Starting S3358 in src/shipping.js:2: Extract this nested ternary operation into an independent statement."
+    },
+    {
+      "at": "2026-12-21T15:24:27.236Z",
+      "actor": "Dispatcher",
+      "kind": "brief",
+      "message": "Briefed Tirion on S3358 in src/shipping.js:2."
+    },
+    {
+      "at": "2026-12-21T15:24:27.284Z",
+      "actor": "Fixer",
+      "kind": "fix-started",
+      "message": "Tirion is on S3358 in src/shipping.js:2 (time limit 2m00s)."
+    },
+    {
+      "at": "2026-12-21T15:24:28.902Z",
+      "actor": "Fixer",
+      "kind": "fix-finished",
+      "message": "Tirion finished after 2s (exit 0, completed)."
+    },
+    {
+      "at": "2026-12-21T15:24:29.823Z",
+      "actor": "Inspector",
+      "kind": "accepted",
+      "message": "Accepted: src/shipping.js (6 lines changed), tests 8 passed, 0 failed; SonarSource's analyzer: the issue is gone; no new issues; 2 fewer in all."
+    },
+    {
+      "at": "2026-12-21T15:24:29.836Z",
+      "actor": "Scribe",
+      "kind": "explained",
+      "message": "Wrote the explanation (offline writer (no model))."
+    },
+    {
+      "at": "2026-12-21T15:24:29.885Z",
+      "actor": "Courier",
+      "kind": "committed",
+      "message": "Committed 14efe73 on night-shift/2026-12-21/S3358-Demo03."
+    },
+    {
+      "at": "2026-12-21T15:24:29.892Z",
+      "actor": "Courier",
+      "kind": "published",
+      "message": "Kept the fix on local branch night-shift/2026-12-21/S3358-Demo03 (publish mode local)."
+    },
+    {
+      "at": "2026-12-21T15:24:29.899Z",
+      "actor": "Inspector",
+      "kind": "gate-wait",
+      "message": "Waiting for SonarQube's quality gate on branch night-shift/2026-12-21/S3358-Demo03 (up to 2 min)."
+    },
+    {
+      "at": "2026-12-21T15:24:33.057Z",
+      "actor": "Inspector",
+      "kind": "gate-error",
+      "message": "SonarQube's quality gate on branch night-shift/2026-12-21/S3358-Demo03: ERROR. Quality gate failed: new_violations 1 (limit GT 0)."
+    },
+    {
+      "at": "2026-12-21T15:24:33.103Z",
+      "actor": "Dispatcher",
+      "kind": "verdict-gate-failed",
+      "message": "S3358 in src/shipping.js:2: gate-failed. Local branch night-shift/2026-12-21/S3358-Demo03 failed SonarQube's quality gate: Quality gate failed: new_violations 1 (limit GT 0)."
+    },
+    {
+      "at": "2026-12-21T15:24:33.115Z",
+      "actor": "Dispatcher",
+      "kind": "repair",
+      "message": "SonarQube found 1 new issue in the fix for S3358 in src/shipping.js:2 (S3504 at src/shipping.js:2); sending Tirion back for repair attempt 2."
+    },
+    {
+      "at": "2026-12-21T15:24:33.139Z",
+      "actor": "Dispatcher",
+      "kind": "brief",
+      "message": "Briefed Tirion on S3358 in src/shipping.js:2 (repair attempt 2: 1 new issue to fix too)."
+    },
+    {
+      "at": "2026-12-21T15:24:33.170Z",
+      "actor": "Fixer",
+      "kind": "fix-started",
+      "message": "Tirion is on S3358 in src/shipping.js:2 (time limit 2m00s)."
+    },
+    {
+      "at": "2026-12-21T15:24:34.800Z",
+      "actor": "Fixer",
+      "kind": "fix-finished",
+      "message": "Tirion finished after 2s (exit 0, completed)."
+    },
+    {
+      "at": "2026-12-21T15:24:35.455Z",
+      "actor": "Inspector",
+      "kind": "accepted",
+      "message": "Accepted: src/shipping.js (6 lines changed), tests 8 passed, 0 failed; SonarSource's analyzer: the issue is gone; no new issues; 2 fewer in all."
+    },
+    {
+      "at": "2026-12-21T15:24:35.486Z",
+      "actor": "Scribe",
+      "kind": "explained",
+      "message": "Wrote the explanation (offline writer (no model))."
+    },
+    {
+      "at": "2026-12-21T15:24:35.535Z",
+      "actor": "Courier",
+      "kind": "committed",
+      "message": "Committed cdece70 on night-shift/2026-12-21/S3358-Demo03."
+    },
+    {
+      "at": "2026-12-21T15:24:35.543Z",
+      "actor": "Courier",
+      "kind": "published",
+      "message": "Kept the fix on local branch night-shift/2026-12-21/S3358-Demo03 (publish mode local)."
+    },
+    {
+      "at": "2026-12-21T15:24:35.550Z",
+      "actor": "Inspector",
+      "kind": "gate-wait",
+      "message": "Waiting for SonarQube's quality gate on branch night-shift/2026-12-21/S3358-Demo03 (up to 2 min)."
+    },
+    {
+      "at": "2026-12-21T15:24:38.724Z",
+      "actor": "Inspector",
+      "kind": "gate-ok",
+      "message": "SonarQube's quality gate on branch night-shift/2026-12-21/S3358-Demo03: OK. Quality gate passed."
+    },
+    {
+      "at": "2026-12-21T15:24:38.797Z",
+      "actor": "Dispatcher",
+      "kind": "verdict-shipped",
+      "message": "S3358 in src/shipping.js:2: shipped. Local branch night-shift/2026-12-21/S3358-Demo03 passed SonarQube's quality gate (6 lines changed; tests green)."
+    },
+    {
+      "at": "2026-12-21T15:24:38.816Z",
+      "actor": "Watchman",
+      "kind": "item-start",
+      "message": "Starting S2486 in src/settings.js:9: Handle this exception or don't catch it at all."
+    },
+    {
+      "at": "2026-12-21T15:24:38.839Z",
+      "actor": "Dispatcher",
+      "kind": "brief",
+      "message": "Briefed Tirion on S2486 in src/settings.js:9."
+    },
+    {
+      "at": "2026-12-21T15:24:38.921Z",
+      "actor": "Fixer",
+      "kind": "fix-started",
+      "message": "Tirion is on S2486 in src/settings.js:9 (time limit 2m00s)."
+    },
+    {
+      "at": "2026-12-21T15:24:40.601Z",
+      "actor": "Fixer",
+      "kind": "fix-finished",
+      "message": "Tirion finished after 2s (exit 0, completed)."
+    },
+    {
+      "at": "2026-12-21T15:24:41.325Z",
+      "actor": "Inspector",
+      "kind": "rejected",
+      "message": "Rejected: the tests went from green to red (7 passed, 1 failed); SonarSource's analyzer on this machine found 2 new issues in the change (S1854 at src/settings.js:6, S2737 at src/settings.js:9)."
+    },
+    {
+      "at": "2026-12-21T15:24:41.338Z",
+      "actor": "Scribe",
+      "kind": "explained",
+      "message": "Wrote the explanation (offline writer (no model))."
+    },
+    {
+      "at": "2026-12-21T15:24:41.427Z",
+      "actor": "Dispatcher",
+      "kind": "verdict-rejected",
+      "message": "S2486 in src/settings.js:9: rejected. Inspector rejected the change: the tests went from green to red (7 passed, 1 failed); SonarSource's analyzer on this machine found 2 new issues in the change (S1854 at src/settings.js:6, S2737 at src/settings.js:9)."
+    },
+    {
+      "at": "2026-12-21T15:24:41.436Z",
+      "actor": "Watchman",
+      "kind": "patrol",
+      "message": "Patrol 1: nothing new. 4 ready for review, 0 waiting for SonarQube, 0 merged."
+    },
+    {
+      "at": "2026-12-21T15:24:41.437Z",
+      "actor": "Watchman",
+      "kind": "reporting",
+      "message": "Writing the morning handover."
+    },
+    {
+      "at": "2026-12-21T15:24:41.451Z",
+      "actor": "Watchman",
+      "kind": "done",
+      "message": "Handover written: report.html. Off shift."
+    }
+  ]
+}
