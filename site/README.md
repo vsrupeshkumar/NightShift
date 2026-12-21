@@ -1,6 +1,8 @@
-# The Night Shift showcase site
+# NightShift public entry point
 
-A static page for people who want to see Night Shift without running it: `index.html` explains the crew, and
+The root opens the hosted review desk. The recorded recovery demo remains available at `showcase.html`.
+
+A static page for people who want to see Night Shift without running it: `showcase.html` explains the crew, and
 `report.html` is a real morning report from an offline demo night (`npm run demo:plug`, simulated SonarQube and
 Tirion; the report says so at the top). `control-room.png` is `docs/img/control-room.png`; the fonts are the control
 room's own, under the OFL. Deployed on Vercel with this folder as the root directory and no build step.

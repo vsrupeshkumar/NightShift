@@ -8,7 +8,7 @@ async function pulls(repo, requestGitHub) {
   const url = "https://api.github.com/repos/" + repo + "/pulls?state=all&sort=updated&direction=desc&per_page=50";
   const response = await requestGitHub(url, {
     headers: { Accept: "application/vnd.github+json", "User-Agent": "NightShift-Review" },
-    signal: AbortSignal.timeout(12000), redirect: "error"
+    signal: AbortSignal.timeout?.(12000), redirect: "manual"
   });
   if (!response.ok) return response.status;
   const data = await response.json();
@@ -38,8 +38,9 @@ export async function workspace(request, db, requestGitHub = fetch) {
   if (!read && !connect && body.repo !== repo) return fail("Repository changed. Refresh this tab.", 409);
   const variant = body.action === "variant" ? body.variant : current?.variant || "oldest";
   if (!["oldest","latest"].includes(variant)) return fail("Choose a valid queue.");
-  const rows = await loadPulls(repo,requestGitHub);
-  if (rows instanceof Response) return rows;
+  const data = await snapshot(db,repo,requestGitHub);
+  if (data instanceof Response) return data;
+  const {rows,fetched,stale}=data;
   if (connect) {
     await db.prepare("INSERT INTO workspaces(viewer,repo,variant) VALUES(?,?,?) ON CONFLICT(viewer) DO UPDATE SET repo=excluded.repo").bind(viewer,repo,variant).run();
   } else if (body.action === "variant") {
@@ -60,13 +61,16 @@ export async function workspace(request, db, requestGitHub = fetch) {
     item.done = previous?.revision === item.revision ? previous.completed : null;
     item.changed = Boolean(previous && !item.done);
   }
-  return reply({ ...profile, repo, variant, rows });
+  return reply({ ...profile, repo, variant, rows, fetched, stale });
 }
 
 async function loadPulls(repo, requestGitHub) {
   let rows;
   try { rows = await pulls(repo, requestGitHub); }
-  catch { return fail("Could not reach GitHub. Try again shortly.", 502); }
+  catch (err) {
+    console.error("GitHub request failed",err.name,String(err.message).replace(/https?:\/\/[^ ]+/g,"[url]").slice(0,150));
+    return fail("Could not reach GitHub. Try again shortly.", 502);
+  }
   if (typeof rows === "number") {
     if (rows === 404) return fail("Repository unavailable. Check the name and public visibility.", 404);
     if ([403,429].includes(rows)) return fail("GitHub limited requests. Please retry later.", 429);
@@ -74,6 +78,48 @@ async function loadPulls(repo, requestGitHub) {
   }
   return rows;
 }
+// Cache only public GitHub fields. Always decorate a new copy with per-user
+// progress; never save member IDs or review state in this shared cache.
+export async function repositorySnapshot(db,repo,requestGitHub,now=Date.now()) {
+  const saved = await db.prepare("SELECT fetched,payload FROM public_pull_cache WHERE repo=?").bind(repo).first();
+  if (saved && now-saved.fetched < 120000) return {rows:JSON.parse(saved.payload),fetched:saved.fetched,stale:false};
+  const rows=await loadPulls(repo,requestGitHub);
+  if (rows instanceof Response) {
+    if (rows.status===404) {
+      if (saved) await db.prepare("DELETE FROM public_pull_cache WHERE repo=?").bind(repo).run();
+      return rows;
+    }
+    // This repository publishes a read-only feed on PR changes. Never use it
+    // for other repositories, or after an explicit "not found" from GitHub.
+    if (repo==="vsrupeshkumar/nightshift") {
+      try {
+        const response=await requestGitHub("https://raw.githubusercontent.com/vsrupeshkumar/NightShift/gh-pages/reviews.json", {
+          redirect:"manual",signal:AbortSignal.timeout?.(8000)
+        });
+        if (response.ok) {
+          const feed=await response.json();
+          if (Array.isArray(feed.rows) && feed.rows.length<=50 && Number.isSafeInteger(feed.fetched)
+            && feed.fetched<=now+60000 && feed.fetched>(saved?.fetched||0)
+            && feed.rows.every(p=>Number.isSafeInteger(p.number) && typeof p.title==="string" &&
+              typeof p.updated==="string" && typeof p.created==="string" && typeof p.revision==="string")) {
+            return {rows:feed.rows,fetched:feed.fetched,stale:true,feed:true};
+          }
+        }
+      } catch { /* Prefer the last verified D1 snapshot if available. */ }
+    }
+    if (saved && now-saved.fetched < 3600000) return {rows:JSON.parse(saved.payload),fetched:saved.fetched,stale:true};
+    return rows;
+  }
+  await db.prepare("INSERT INTO public_pull_cache VALUES(?,?,?) ON CONFLICT(repo) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload WHERE excluded.fetched>public_pull_cache.fetched")
+    .bind(repo,now,JSON.stringify(rows)).run();
+  return {rows,fetched:now,stale:false};
+}
+async function snapshot(db,repo,github) {
+  if(github===fetch)return repositorySnapshot(db,repo,github);
+  const rows=await loadPulls(repo,github);
+  return rows instanceof Response?rows:{rows,fetched:Date.now(),stale:false};
+}
+
 // Team IDs, membership IDs and the viewer identity are distinct. Only membership
 // IDs and user-chosen nicknames are shared in a team.
 export async function teams(request, db, github = fetch) {
@@ -140,12 +186,22 @@ export async function teams(request, db, github = fetch) {
   const members = await list("SELECT member,nickname,role FROM team_members WHERE team=? ORDER BY nickname",team);
   const info = {team,me,projects,members};
   if (action === "overview") return reply(info);
+  // Poll member-visible assignments without spending a GitHub request on every tick.
+  if (action === "sync") {
+    const repo = normalizeRepo(body.repo);
+    if (!repo || !projects.includes(repo)) return fail("Choose a shared project.",404);
+    const assignments = await list("SELECT number,revision,reviewer,done FROM team_queue WHERE team=? AND repo=?",team,repo);
+    return reply({...info,repo,assignments});
+  }
   if (!["add","board","claim","release","complete","reopen"].includes(action)) return fail("Unknown action.");
   const repo = normalizeRepo(body.repo);
   if (!repo) return fail("Enter owner/repository or a GitHub repository URL.");
   if (action !== "add" && !projects.includes(repo)) return fail("This project is not shared with the team.",404);
-  const rows = await loadPulls(repo,github);
-  if (rows instanceof Response) return rows;
+  const data = await snapshot(db,repo,github);
+  if (data instanceof Response) return data;
+  const {rows,fetched,stale}=data;
+  if (!await sql("SELECT member FROM team_members WHERE team=? AND viewer=? AND member=?",team,viewer,me.member).first())
+    return fail("Team membership changed.",403);
   if (action === "add") {
     await sql("INSERT OR IGNORE INTO team_projects VALUES(?,?)",team,repo).run();
     if (!projects.includes(repo)) projects.push(repo);
@@ -172,7 +228,7 @@ export async function teams(request, db, github = fetch) {
     item.reviewer=record && !item.changed ? record.reviewer : null;
     item.done=!!item.reviewer && !!record.done;
   }
-  return reply({...info,repo,rows});
+  return reply({...info,repo,rows,fetched,stale});
 }
 
 function normalizeRepo(value) {
@@ -192,10 +248,16 @@ export default {
       try { return await workspace(request, env.DB); }
       catch { return fail("Could not load your workspace. Retry shortly.", 500); }
     }
-    if (path === "/health") return reply({service:"nightshift", version:1});
+    if (path === "/api/public") {
+      const repo = "vsrupeshkumar/nightshift";
+      const data = await repositorySnapshot(env.DB,repo,fetch);
+      if (data instanceof Response) return data;
+      return Response.json({repo,...data}, {headers:{"cache-control":"public, max-age=60"}});
+    }
+    if (path === "/health") return reply({service:"nightshift", version:2});
     if (path !== "/") return new Response("Not found",{status:404});
     return new Response(page, { headers: {...headers, "content-type":"text/html; charset=utf-8",
-      "content-security-policy":"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'" } });
+      "content-security-policy":"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'self'" } });
   }
 };
 
@@ -235,6 +297,13 @@ summary{cursor:pointer;font-weight:600;margin:12px 0}
 <main><div class="eyebrow">GitHub / Review desk</div><h1 id="headline">Your review queue</h1>
 <p id="intro">Sign in to create a team, share public repositories and track pull request reviews.</p>
 <div id="message" role="status" aria-live="polite"></div>
+<section id="public" hidden>
+<div class="spread"><h2>Public pull requests</h2><button id="publicRefresh">Refresh</button></div>
+<form id="lookup"><input aria-label="Public GitHub repository" id="publicRepo" value="vsrupeshkumar/NightShift" required maxlength="160"><button class="primary">Explore repository</button></form>
+<p id="publicStatus" class="note" role="status"></p>
+<div id="publicList"></div>
+<p><a href="/signin-with-chatgpt?return_to=/" target="_top">Sign in to save reviews or join a team</a></p>
+</section>
 <nav id="modes" hidden class="row" aria-label="Workspace">
 <button id="personal">Personal</button><button id="shared">Teams</button></nav>
 <div id="teams" hidden>
@@ -249,10 +318,10 @@ summary{cursor:pointer;font-weight:600;margin:12px 0}
 </section>
 <div id="teamBoard" hidden>
 <section>
-<div class="spread"><h2 id="teamName"></h2><button id="sync">Refresh team</button></div>
+<div class="spread"><h2 id="teamName"></h2><button id="sync">Refresh now</button></div>
 <div id="owner">
 <div class="row"><button id="invite">Create invitation</button><button id="revoke">Revoke open invites</button></div>
-<div id="ticket" hidden><p>Share this code privately. One use, expires in 24 hours.</p><div class="row"><input aria-label="Your invitation" id="token" readonly><button id="copy">Copy code</button></div></div>
+<div id="ticket" hidden><p>Share this code privately. One use, expires in 24 hours.</p><div class="row"><input aria-label="Your invitation" id="token" readonly><button id="copy">Copy code</button><button id="shareInvite">Copy invite link</button></div></div>
 <form id="add"><input id="project" placeholder="owner/repository" aria-label="Public repository to share" required><button class="primary">Add project</button></form>
 </div>
 <button id="leave">Leave team</button>
@@ -263,8 +332,8 @@ summary{cursor:pointer;font-weight:600;margin:12px 0}
 <section><h2>Shared reviews</h2>
 <div class="row"><select id="scope" aria-label="Assignment filter"><option value="all">Everyone</option><option value="mine">My queue</option><option value="free">Unassigned</option><option value="done">Reviewed</option></select>
 <select id="sort" aria-label="Team queue order"><option value="oldest">A · Oldest first</option><option value="latest">B · Recently updated</option></select></div>
-<p class="note">Up to 50 recently updated PRs. New commits reopen work. Refresh for changes from teammates.</p>
-<div id="tasks"></div></section>
+<p class="note">Up to 50 recently updated PRs. New commits reopen work. Team updates every 12 seconds. GitHub refreshes every 3 minutes.</p>
+<p class="note" id="syncState" role="status"></p><div id="tasks"></div></section>
 <aside><section><h2>Team progress</h2><p class="note">Reviewed / claimed for this project</p><div id="roster"></div></section></aside>
 </div>
 </div></div>
@@ -283,6 +352,19 @@ summary{cursor:pointer;font-weight:600;margin:12px 0}
 </main><script>
 const $=id=>document.getElementById(id);
 function node(tag,label){const n=document.createElement(tag);n.textContent=label;return n}
+let started=false;
+function invitation(){
+ const hash=new URLSearchParams(location.hash.slice(1));
+ const code=hash.get("join");
+ try {
+   if(code && /^[a-f0-9-]{36}$/.test(code)){
+     sessionStorage.setItem("join",code);
+     history.replaceState(null,"",location.pathname);
+   }
+   return sessionStorage.getItem("join")||"";
+ }catch{return code||""}
+}
+let inviteCode=invitation();
 let state,person='',busy=false;
 async function load(action){
  if(busy)return;
@@ -290,7 +372,7 @@ async function load(action){
  try{
  const res=await fetch('/api/workspace',action?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(action)}:{});
  if(res.status===401){signedOut();$('message').textContent='';return}
- $('modes').hidden=false;$('login').hidden=true;$('logout').hidden=false;
+ $('public').hidden=true;$('modes').hidden=false;$('login').hidden=true;$('logout').hidden=false;
  $('desk').hidden=false;
  const next=await res.json();
  if(!res.ok){$('intro').textContent='Try another repository or open Teams.';throw Error(next.error);}
@@ -301,8 +383,15 @@ async function load(action){
  $('intro').textContent=state.repo?'Up to 50 recently updated pull requests. Your checkmarks are private.':'Start with NightShift or paste a public repository URL.';
  $('repo').value=state.repo||'vsrupeshkumar/NightShift';$('board').hidden=!state.repo;
  if(state.repo)render();
+ if(!started){
+   started=true;
+   if(inviteCode||memory.read("workspace")==="team")mode(true);
+ }
  }catch(error){$('message').textContent=error.message||'Could not load the workspace.'}
  finally{busy=false;$('modes').inert=false;$('desk').inert=false}
+}
+function freshness(data){
+ return data.fetched?' · GitHub as of '+new Date(data.fetched).toLocaleString()+(data.stale?' (last recorded data, live refresh unavailable)':''):'';
 }
 function render(){
  const rows=state.rows;
@@ -311,6 +400,7 @@ function render(){
  $('progress').textContent=count(rows)+' of '+rows.length+' reviewed';
  $('bar').max=rows.length||1;$('bar').value=count(rows);
  $('summary').textContent=rows.length?rows.filter(r=>r.status==='open').length+' open · '+rows.filter(r=>r.changed).length+' updated since review · '+new Set(rows.map(r=>r.author)).size+' authors':'No pull requests yet.';
+ $('summary').textContent+=freshness(state);
  const people=$('people');people.replaceChildren();
  for(const name of ['',...new Set(rows.map(r=>r.author))]){
  const list=name?rows.filter(r=>r.author===name):rows;
@@ -349,6 +439,7 @@ const memory={
  write(key,value){try{localStorage.setItem(key,value)}catch{}}
 };
 function mode(shared){
+ memory.write('workspace',shared?'team':'personal');
  $('teams').hidden=!shared;$('desk').hidden=shared;
  $('personal').setAttribute('aria-pressed',String(!shared));
  $('shared').setAttribute('aria-pressed',String(shared));
@@ -365,7 +456,9 @@ async function api(body){
  if(response.status===401){signedOut();throw Error('Please sign in again.')}
  const result=await response.json();
  if(response.status===403){$('teamBoard').hidden=true;teamData=null;$('ticket').hidden=true;$('token').value='';$('onboard').open=true}
- if(!response.ok)throw Error(result.error);
+ if(!response.ok){
+   const error=new Error(result.error);error.status=response.status;throw error;
+ }
  return result;
 }
 async function runTeam(fn){
@@ -373,13 +466,19 @@ async function runTeam(fn){
  teamBusy=true;$('modes').inert=true;$('message').textContent='Updating team…';
  $('teams').inert=true;
  try{await fn();$('message').textContent=''}
- catch(error){$('message').textContent=error.message;$('message').scrollIntoView({block:'nearest'})}
+ catch(error){
+   if(error.status===409 && teamData?.repo && !$('teamBoard').hidden){
+     try{await openProject(teamData.repo)}catch{}
+   }
+   $('message').textContent=error.message;$('message').scrollIntoView({block:'nearest'})
+ }
  finally{teamBusy=false;$('modes').inert=false;$('teams').inert=false}
 }
 async function directory(preferred){
  const {teams}=await api();
  $('teamSelect').replaceChildren(...teams.map(t=>new Option(t.title+' · '+t.nickname,t.team)));
- $('teamSelect').hidden=!teams.length;$('onboard').open=!teams.length;
+ $('teamSelect').hidden=!teams.length;$('onboard').open=!teams.length||!!inviteCode;
+ if(inviteCode)$('code').value=inviteCode;
  $('teamBoard').hidden=true;
  if(teams.length){
  const selected=teams.find(t=>t.team===(preferred||memory.read('team')))||teams[0];
@@ -388,7 +487,7 @@ async function directory(preferred){
  }
 }
 async function chooseTeam(team){
- $('ticket').hidden=true;$('token').value='';$('teamBoard').hidden=true;
+ teamData=null;$('ticket').hidden=true;$('token').value='';$('teamBoard').hidden=true;
  $('scope').value='all';$('project').value='';
  const info=await api({action:'overview',team});
  memory.write('team',team);
@@ -399,7 +498,7 @@ async function chooseTeam(team){
 }
 async function openProject(repo,action='board'){
  const result=await api({team:teamData.team,repo,action});
- memory.write('repo:'+teamData.team,result.repo);drawTeam(result);
+ memory.write('repo:'+teamData.team,result.repo);lastGitHub=Date.now();drawTeam(result);
 }
 function actionButton(label,fn){
  const button=node('button',label);button.type='button';button.onclick=()=>runTeam(fn);return button;
@@ -407,6 +506,7 @@ function actionButton(label,fn){
 function drawTeam(data){
  teamData=data;
  const {me,team,members,projects,repo,rows=[]}=data;
+ $('syncState').textContent=repo?'Team loaded':'';
  const owner=me.role==='owner';
  $('teamBoard').hidden=false;$('owner').hidden=!owner;$('leave').hidden=owner;
  $('teamName').textContent=me.title+' · '+me.nickname;
@@ -414,7 +514,7 @@ function drawTeam(data){
  const button=actionButton(name,()=>openProject(name));
  button.setAttribute('aria-pressed',String(name===repo));return button;
  }));
- $('hint').textContent=projects.length?(repo?'Viewing '+repo:'Choose a project to load reviews.'):(owner?'Add a public repository to start.':'The owner can add the first repository.');
+ $('hint').textContent=projects.length?(repo?'Viewing '+repo+freshness(data):'Choose a project to load reviews.'):(owner?'Add a public repository to start.':'The owner can add the first repository.');
  const mine=rows.filter(r=>r.reviewer===me.member);
  $('metrics').replaceChildren();
  if(repo){
@@ -466,27 +566,113 @@ function drawQueue(){
 $('scope').onchange=drawQueue;
 $('sort').onchange=()=>{memory.write('sort:'+teamData.team,$('sort').value);drawQueue()};
 $('teamSelect').onchange=()=>runTeam(()=>chooseTeam($('teamSelect').value));
-$('sync').onclick=()=>runTeam(()=>directory(teamData.team));
+$('sync').onclick=()=>runTeam(async()=>{
+ if(teamData.repo)await openProject(teamData.repo);
+ else drawTeam(await api({action:'overview',team:teamData.team}));
+ showSync();
+});
 for(const action of ['create','join'])$(action).onsubmit=e=>{
  e.preventDefault();runTeam(async()=>{
  const result=await api({action,nickname:$('nickname').value,title:$('title').value,code:$('code').value.trim()});
+ if(action==='join'){inviteCode='';try{sessionStorage.removeItem('join')}catch{}}
  $('title').value='';$('code').value='';await directory(result.team);
  });
 };
 $('add').onsubmit=e=>{e.preventDefault();runTeam(async()=>{await openProject($('project').value,'add');$('project').value=''})};
 $('invite').onclick=()=>runTeam(async()=>{
  const result=await api({action:'invite',team:teamData.team});
- $('token').value=result.code;$('ticket').hidden=false;$('copy').textContent='Copy code';
+ $('shareInvite').textContent='Copy invite link';$('token').value=result.code;$('ticket').hidden=false;$('copy').textContent='Copy code';
 });
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('token').value);$('copy').textContent='Copied'}catch{$('token').select()}};
+$('shareInvite').onclick=async()=>{
+ const url=location.origin+'/#join='+encodeURIComponent($('token').value);
+ try{await navigator.clipboard.writeText(url);$('shareInvite').textContent='Link copied'}
+ catch{$('token').select();$('message').textContent='Clipboard unavailable. Copy the selected code manually.'}
+};
 $('revoke').onclick=()=>runTeam(async()=>{await api({action:'revoke',team:teamData.team});$('ticket').hidden=true;$('token').value='';$('hint').textContent='Open invitations revoked.'});
 $('leave').onclick=()=>runTeam(async()=>{if(confirm('Leave this team and clear your assignments?')){await api({action:'leave',team:teamData.team});await directory()}});
 function signedOut(){
- state=null;teamData=null;
+ state=null;teamData=null;started=false;
+ $('public').hidden=false;publicLookup();
  for(const id of ['teams','desk','modes','logout'])$(id).hidden=true;
  $('who').textContent='';$('login').hidden=false;$('headline').textContent='Your review queue';
- $('intro').textContent='Sign in to create teams, join with an invitation code and keep your personal reviews separate.';
+ $('intro').textContent=inviteCode?'Invitation received. Sign in, choose a display name and confirm Join team.':'Explore a public GitHub repository or sign in to create and join teams.';
 }
+
+let lastGitHub=0, syncing=false;
+function showSync(){
+ $('syncState').textContent='Team synced at '+new Date().toLocaleTimeString();
+}
+async function syncTeam(){
+ if(syncing||teamBusy||document.hidden||$('teams').hidden||$('teamBoard').hidden||!teamData)return;
+ const previous=teamData;
+ const {team,repo}=previous;
+ syncing=true;
+ try{
+   const full=repo && Date.now()-lastGitHub>=180000;
+   const next=await api({action:repo?(full?'board':'sync'):'overview',team,repo});
+   if(teamData!==previous||teamBusy||$('teams').hidden)return;
+   if(full)lastGitHub=Date.now();
+   if(next.assignments){
+     next.fetched=previous.fetched;next.stale=previous.stale;
+     const records=new Map(next.assignments.map(r=>[r.number,r]));
+     next.rows=previous.rows.map(item=>{
+       const record=records.get(item.number);
+       const changed=!!record&&record.revision!==item.revision;
+       const reviewer=record&&!changed?record.reviewer:null;
+       return {...item,changed,reviewer,done:!!reviewer&&!!record.done};
+     });
+     delete next.assignments;
+   }
+   if(!repo && next.projects.length)await openProject(next.projects[0]);
+   else if(JSON.stringify(previous)!==JSON.stringify(next))drawTeam(next);
+   showSync();
+ }catch(error){
+   if(!teamData)$('message').textContent=error.message;
+   else $('syncState').textContent='Updates paused. '+error.message+' Retrying automatically.';
+ }finally{syncing=false}
+}
+setInterval(syncTeam,12000);
+document.addEventListener('visibilitychange',syncTeam);
+let publicRequest=0;
+async function publicLookup(){
+ const serial=++publicRequest;
+ const input=$('publicRepo').value.trim();
+ const repo=input.replace(/^https:[/][/]github[.]com[/]/i,'').replace(/[/]$/,'').replace(/[.]git$/i,'').toLowerCase();
+ const status=$('publicStatus'),list=$('publicList');
+ list.replaceChildren();
+ if(!/^[a-z0-9][a-z0-9-]{0,38}[/][a-z0-9_.-]{1,100}$/.test(repo)||/^[.]+$/.test(repo.split('/')[1])){
+   status.textContent='Enter a public GitHub owner/repository.';return;
+ }
+ status.textContent='Loading pull requests…';
+ const direct=async()=>{
+   const response=await fetch('https://api.github.com/repos/'+repo+'/pulls?state=all&sort=updated&direction=desc&per_page=50',{credentials:'omit',signal:AbortSignal.timeout(12000)});
+   if(!response.ok)throw Error(response.status===404?'Repository unavailable. Check the spelling and public access.':'GitHub unavailable or rate limited. Try again later.');
+   return (await response.json()).map(p=>({number:p.number,title:p.title,author:p.user?.login||'Deleted account',status:p.merged_at?'merged':p.state==='closed'?'closed':p.draft?'draft':'open',updated:p.updated_at}));
+ };
+ try{
+   let rows,stamp='',stale=false;
+   if(repo==='vsrupeshkumar/nightshift'){
+     try{
+       const r=await fetch('/api/public',{signal:AbortSignal.timeout(12000)});
+       if(r.ok){const data=await r.json();rows=data.rows;stamp=freshness(data);stale=data.stale}
+     }catch{}
+   }
+   if(!rows)rows=await direct();
+   else if(stale){
+     try{rows=await direct();stamp=' · Updated directly from GitHub'}catch{/* Keep the timestamped feed. */}
+   }
+   if(serial!==publicRequest)return;
+   status.textContent=repo+' · '+rows.length+' recent pull requests · '+rows.filter(r=>r.status==='open').length+' open · '+rows.filter(r=>r.status==='merged').length+' merged'+stamp;
+   for(const r of rows){
+     const article=node('article',''),a=node('a','#'+r.number+' '+r.title);
+     a.href='https://github.com/'+repo+'/pull/'+r.number;a.rel='noopener noreferrer';a.target='_blank';
+     article.append(a,node('div','@'+r.author+' · '+r.status+' · '+r.updated.slice(0,10)));list.append(article);
+   }
+ }catch(error){if(serial===publicRequest)status.textContent=error.message}
+}
+$('lookup').onsubmit=e=>{e.preventDefault();publicLookup()};
+$('publicRefresh').onclick=publicLookup;
 
 load();
 </script></html>`;

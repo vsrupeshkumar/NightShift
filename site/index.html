@@ -1,139 +1,16 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>StillGone · Git workspace recovery by Night Shift</title>
-<meta name="description" content="Rehearse a local Git restore and compare staged changes, working files, deletions and drafts.">
-<style>
-@font-face{font-family:"EB Garamond";src:url(fonts/eb-garamond.woff2) format("woff2");font-weight:400 800;font-display:swap}
-@font-face{font-family:Figtree;src:url(fonts/figtree.woff2) format("woff2");font-weight:300 900;font-display:swap}
-@font-face{font-family:"Geist Mono";src:url(fonts/geist-mono.woff2) format("woff2");font-weight:100 900;font-display:swap}
-:root{--cream:#ece5d6;--paper:#f4efe3;--beige:#ded5c1;--deep:#1f3f9e;--ink:#161513;--coral:#d22b1f;--yellow:#f0b622;--dim:rgba(22,21,19,.78);--r:2px;--shadow:3px 3px 0 0 var(--ink);--display:"EB Garamond",Georgia,serif;--ui:Figtree,system-ui,sans-serif;--mono:"Geist Mono",ui-monospace,Menlo,monospace;--dither:linear-gradient(90deg,var(--coral) 0%,#8a2f5e 50%,var(--deep) 100%)}
-*{box-sizing:border-box}
-body{margin:0;background:var(--cream);color:var(--ink);font:500 16px/1.55 var(--ui);-webkit-font-smoothing:antialiased}
-a{color:var(--deep);text-underline-offset:3px}
-code{font:400 13px/1.4 var(--mono);background:var(--beige);padding:1px 5px;border-radius:var(--r)}
-.announce{margin:0;padding:9px 20px;background:var(--deep);color:var(--paper);font-size:13.5px;font-weight:600;text-align:center}
-.bar{position:relative;max-width:1080px;margin:14px auto 0;padding:14px 18px 10px;background:var(--paper);border:2px solid var(--ink);border-radius:var(--r);display:flex;align-items:center;gap:16px;flex-wrap:wrap}
-.bar::before{content:"";position:absolute;left:0;right:0;top:0;height:4px;background:var(--dither)}
-.brand{display:inline-flex;align-items:center;gap:9px;font-size:17px;font-weight:700}
-.mark{width:11px;height:11px;border-radius:2px;background:linear-gradient(135deg,var(--coral) 0 50%,var(--deep) 50%)}
-.bar nav{margin-left:auto;display:flex;gap:2px;padding:3px;border:1.5px solid var(--ink);border-radius:var(--r)}
-.bar nav a{padding:7px 14px;color:var(--dim);font:500 12px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;text-decoration:none;border-radius:var(--r)}
-.bar nav a:hover{background:var(--yellow);color:var(--ink)}
-main{max-width:1080px;margin:0 auto;padding:48px 22px 0}
-.eyebrow{margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--dim)}
-h1{margin:0;font:400 clamp(40px,6.5vw,72px)/1.02 var(--display);letter-spacing:-.03em;max-width:16ch}
-.lede{margin:16px 0 0;color:var(--dim);font-size:18px;max-width:62ch}
-.cta{display:flex;gap:12px;flex-wrap:wrap;margin:26px 0 0}
-.btn{display:inline-block;padding:11px 18px;border:2px solid var(--ink);border-radius:var(--r);background:var(--yellow);color:var(--ink);font-weight:700;text-decoration:none;box-shadow:var(--shadow)}
-.btn.alt{background:var(--paper)}
-.btn:hover{transform:translate(1px,1px);box-shadow:2px 2px 0 0 var(--ink)}
-h2{margin:60px 0 14px;padding-bottom:8px;border-bottom:1.5px solid var(--ink);font:400 36px/1.1 var(--display);letter-spacing:-.02em}
-figure{margin:28px 0 0;border:2px solid var(--ink);border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden;background:var(--paper)}
-figure img{display:block;width:100%;height:auto}
-figcaption{padding:10px 14px;border-top:1.5px solid var(--ink);font:400 12.5px/1.4 var(--mono);color:var(--dim)}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}
-.card{background:var(--paper);border:1.5px solid var(--ink);border-radius:var(--r);padding:16px 18px}
-.card b{display:block;font:400 24px/1.1 var(--display);margin-bottom:6px}
-.card p{margin:0;color:var(--dim);font-size:14.5px}
-ol.steps{padding-left:22px}ol.steps li{margin:6px 0}
-pre{margin:14px 0 0;padding:14px 16px;background:var(--ink);color:var(--paper);border-radius:var(--r);overflow:auto;font:400 13px/1.6 var(--mono)}
-footer{max-width:1080px;margin:64px auto 0;padding:22px;border-top:1.5px solid var(--ink);color:var(--dim);font-size:13.5px}
-.wordmark{font:400 clamp(64px,11vw,150px)/.9 var(--display);letter-spacing:-.05em;margin:40px 0 0;padding-bottom:24px;color:var(--ink)}
-#replay{margin-top:32px;padding:clamp(14px,3vw,30px);background:#111b20;color:#edf4f6;border-radius:10px}
-#replay fieldset{border:0;padding:0;display:flex;flex-wrap:wrap;gap:10px;margin:0 0 18px}
-#replay legend{font:500 12px var(--mono);color:#71e3bd;letter-spacing:1.5px;text-transform:uppercase;padding:0 0 12px}
-#replay label{cursor:pointer;display:flex;gap:5px;align-items:center;font-size:14px;padding:7px 10px;border:1px solid #43545e;border-radius:6px}
-#replay input{accent-color:#71e3bd}
-#replay button{background:#1e2d35;border:1px solid #405461;color:inherit;font:600 14px var(--ui);padding:11px 14px;border-radius:6px;cursor:pointer}
-#replay button[aria-pressed=true]{background:#71e3bd;color:#0c1919}
-#replay .pick{display:flex;gap:8px;flex-wrap:wrap}
-#replay table{width:100%;border-collapse:collapse;text-align:left;font-size:15px}
-#replay td,#replay th{border-bottom:1px solid #35464f;padding:8px 0}
-#replay td:nth-child(n+2){font:13px var(--mono)}
-#replay .diff{color:#ffc284}
-#replay a{color:#71e3bd}
-#replay small{color:#acbec7;font-size:13px}
-#conclusion{font-size:22px;letter-spacing:-.6px}
-@media(max-width:620px){.bar nav{margin:0;flex-wrap:wrap}.bar nav a{font-size:11px;padding:7px 8px}.bar{margin:8px}.wordmark{font-size:56px}}
-</style>
-<script defer src="example.js"></script>
+<title>NightShift · Live review desk</title>
+<link rel="canonical" href="https://nightshift-repo-room.vishwajith-v-5307.chatgpt.site/">
+<meta http-equiv="refresh" content="0;url=https://nightshift-repo-room.vishwajith-v-5307.chatgpt.site/">
+<style>body{background:#f4efe4;color:#211e19;font:18px/1.5 system-ui;margin:12vh auto;padding:20px;max-width:42rem}a{color:#174980}</style>
 </head>
 <body>
-<p class="announce">Local Git rehearsals and overnight maintenance for developers.</p>
-<header class="bar"><span class="brand"><i class="mark"></i>Night Shift</span>
-<nav><a href="#lab">Recovery</a><a href="#how">How</a><a href="#crew">Crew</a><a href="report.html">Sample report</a><a href="#run">Run it</a><a style="color:#241c10;background:#ffcc43;font-weight:700" href="https://nightshift-repo-room.vishwajith-v-5307.chatgpt.site/">Log in</a></nav></header>
-<main>
-<p class="eyebrow">StillGone · Git recovery lab</p>
-<h1>Would your next commit be identical?</h1>
-<p class="lede">Your files can look perfect after a restore while Git has the wrong changes staged. Rehearse the restore locally, inspect the differences and keep a report.</p>
-<div class="cta"><a class="btn" href="https://nightshift-repo-room.vishwajith-v-5307.chatgpt.site/">Open the team review desk</a><a class="btn alt" href="#replay">Explore recovery</a><a class="btn alt" href="#how">Explore the night crew</a></div>
-<p>Everyone can sign in. Open Teams to create a workspace or join with an invitation code. Team reviews are visible only to members.</p>
-<section id="replay">
-<p id="loading">Opening the recorded sample. <a href="#lab">Run it locally</a> for a fresh comparison.</p>
-<div id="experiment" hidden>
-<fieldset><legend>Choose workspace changes</legend>
-<label><input type="checkbox" value="1" checked>Stage 120</label>
-<label><input type="checkbox" value="2" checked>Edit to 125</label>
-<label><input type="checkbox" value="4" checked>Delete a file</label>
-<label><input type="checkbox" value="8" checked>Add a draft</label></fieldset>
-<div class="pick"><button data-method="history">A · History only</button><button data-method="flat">B · Visible files</button><button data-method="layered">C · Layered restore</button></div>
-<p id="conclusion" role="status"></p>
-<table><thead><tr><th>Property</th><th>Source</th><th>Restore</th></tr></thead><tbody id="observed"></tbody></table>
-<p id="score"></p>
-<small id="origin"></small> <a href="cases.json">View all observations</a>
-</div></section>
-<figure><img src="stillgone.png" alt="A synthetic Git restore matches the visible price but changes the staged price from 120 to 100." width="1360" height="962">
-<figcaption>One synthetic case, three real Git restores. The price check passed while the staging area differed.</figcaption></figure>
-<h2 id="lab">Run the recovery lab</h2>
-<p>Use Node.js 22.18 or newer and Git. In the project checkout run these commands, then open the private local link. The demo needs no credentials.</p>
-<pre>npm ci
-npm run lab</pre>
-<p>Switch methods, replay a case and test the effect of losing a recovery layer. The demo runs locally with synthetic data.</p>
-<h2>Overnight maintenance</h2>
-<p class="lede">Night Shift reads your SonarQube issues and the plain-language Night Orders you leave it, fixes what it can
-with the Tirion coding agent, checks every fix with your tests and SonarQube, and leaves a morning report that says
-what changed, what it left alone, and why. Every step is saved to disk with Omega, so a crash, a reboot or a pulled
-plug only pauses the night.</p>
-<div class="cta"><a class="btn" href="report.html">See a sample report</a><a class="btn alt" href="#run">Run it on your code</a></div>
-<figure><img src="control-room.png" alt="The Night Shift control room during a demo night: phases, tally, the work table and the night log" width="2560" height="1800">
-<figcaption>The control room (<code>night-shift serve</code>), taken during a demo night. It runs on your machine, on 127.0.0.1, behind a key.</figcaption></figure>
-
-<h2 id="how">How a night goes</h2>
-<ol class="steps">
-<li><b>Planning.</b> The Watchman reads SonarQube and your Night Orders. The Dispatcher picks what fits tonight and writes down why the rest waits.</li>
-<li><b>Working.</b> For each issue the Fixer runs Tirion in its own branch; the Inspector runs your tests and re-checks the rule; the Scribe explains the change.</li>
-<li><b>Patrol.</b> The Lineman watches the connection. Offline, fixes are held in an outbox and sent when the line is back (<code>night-shift sync</code>).</li>
-<li><b>Reporting.</b> The Courier opens pull requests or keeps local branches, and writes the morning report in Markdown and HTML, with Slack or Discord if you set a webhook.</li>
-</ol>
-
-<h2 id="crew">The crew</h2>
-<div class="grid">
-<div class="card"><b>Watchman</b><p>Reads SonarQube issues and the Night Orders.</p></div>
-<div class="card"><b>Dispatcher</b><p>Plans the night and records why each item was taken or left.</p></div>
-<div class="card"><b>Fixer</b><p>Runs Tirion headless, one branch per fix.</p></div>
-<div class="card"><b>Inspector</b><p>Runs the tests and re-checks the SonarQube rule before trusting a fix.</p></div>
-<div class="card"><b>Scribe</b><p>Explains each change for the reviewer.</p></div>
-<div class="card"><b>Courier</b><p>Delivers pull requests and the morning report.</p></div>
-<div class="card"><b>Lineman</b><p>Keeps working offline and syncs when the line returns.</p></div>
-<div class="card"><b>Supervisor</b><p>Restarts the crew after a crash and resumes from the saved step.</p></div>
-</div>
-
-<h2 id="run">Run it on your code</h2>
-<p>Node.js 22.18 or later, git, and Tirion. <code>init</code> reads your repository and writes the config and a <code>.env</code>
-that lists every key and where to get it.</p>
-<pre>npm ci
-node src/cli.ts init --repo ../your-app
-npm run doctor
-npm start -- --until 06:30
-node src/cli.ts serve</pre>
-<p>No keys yet? <code>npm run demo</code> runs a whole night offline in about a minute, and <code>npm run demo:plug</code>
-kills the crew mid-night and shows it resume.</p>
-<p class="wordmark">Night Shift</p>
-</main>
-<footer>The sample report comes from an offline demo night (<code>npm run demo:plug</code>) on a throwaway repository; its SonarQube
-data and Tirion runs are simulated, and the report says so at the top. Fonts: EB Garamond, Figtree and Geist Mono, under the SIL Open Font License (<a href="fonts/OFL-Figtree.txt">licences</a>).</footer>
+<h1>NightShift</h1>
+<p><a href="https://nightshift-repo-room.vishwajith-v-5307.chatgpt.site/">Open the live review desk</a></p>
+<p><a href="showcase.html">View recorded recovery examples</a></p>
 </body>
 </html>

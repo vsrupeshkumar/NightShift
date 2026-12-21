@@ -48,3 +48,21 @@ jobs:
         with:
           # Wait for the quality gate and fail this job when it fails, so a required CI check blocks the merge.
           args: -Dsonar.qualitygate.wait=true
+
+  review-desk:
+    name: Review desk API and two-client UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run test:ui

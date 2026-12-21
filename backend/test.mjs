@@ -160,3 +160,53 @@ test('public page loads with team controls, while team records require sign-in',
  assert.equal(res.status,401);
  assert.match(res.headers.get('cache-control'),/no-store/);
 });
+
+test('team sync is restricted, reflects new assignments and avoids GitHub calls',async()=>{
+ const db=localDB(), {item,a,project}=await exercise(db,pull('sha1'));
+ const sync={...project,action:'sync'};
+ const observer=client(db,'b',()=>{throw Error('sync should use D1 only')});
+ assert.equal((await observer(sync)).assignments.length,0);
+ await a({...item,action:'claim'});
+ assert.equal((await observer(sync)).assignments[0].done,0);
+ await a({...item,action:'complete'});
+ assert.equal((await observer(sync)).assignments[0].done,1);
+ await client(db,'other')(sync,403);
+ await observer({...sync,repo:'other/private'},404);
+});
+
+test('GitHub fetch uses supported Worker redirect modes and preserves failure status',async()=>{
+ const db=localDB();
+ const response=await call(db,'alice',connect,async(url,options)=>{
+   assert.equal(options.redirect,'manual');
+   return new Response('',{status:429});
+ });
+ assert.equal(response.status,429);
+});
+
+import {repositorySnapshot} from './worker/index.js';
+test('a shared snapshot never includes personal metadata, marks stale results and drops inaccessible repositories',async()=>{
+ const db=localDB(),start=Date.now();
+ const data=await repositorySnapshot(db,repo,pull('v1'),start);
+ data.rows[0].reviewer='private';
+ const limited=async()=>new Response('',{status:429});
+ const cached=await repositorySnapshot(db,repo,limited,start+3000);
+ assert.equal(cached.rows[0].reviewer,undefined);
+ assert.equal(cached.stale,false);
+ assert.equal((await repositorySnapshot(db,repo,limited,start+180000)).stale,true);
+ assert.equal((await repositorySnapshot(db,repo,limited,start+3600001)).status,429);
+ const missing=async()=>new Response('',{status:404});
+ assert.equal((await repositorySnapshot(db,repo,missing,start+3600010)).status,404);
+ assert.equal((await repositorySnapshot(db,repo,limited,start+3600020)).status,429);
+});
+
+test('public review feed fallback is repository-specific and never used after a 404',async()=>{
+ const db=localDB();
+ const data={fetched:Date.now(),rows:[{number:1,title:'Recorded PR',revision:'abc',updated:'2026-01-01',created:'2026-01-01'}]};
+ const github=async url=>url.startsWith('https://raw.githubusercontent.com/')?Response.json(data):new Response('',{status:429});
+ const recovered=await repositorySnapshot(db,repo,github);
+ assert.equal(recovered.feed,true);
+ assert.equal(recovered.stale,true);
+ assert.equal(recovered.rows[0].title,'Recorded PR');
+ assert.equal((await repositorySnapshot(db,'other/repo',github)).status,429);
+ assert.equal((await repositorySnapshot(db,repo,async()=>new Response('',{status:404}))).status,404);
+});

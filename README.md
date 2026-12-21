@@ -2,9 +2,9 @@
 
 [Open the NightShift review desk](https://nightshift-repo-room.vishwajith-v-5307.chatgpt.site/) · [Explore the public demo](https://vsrupeshkumar.github.io/NightShift/demo/)
 
-Sign in with ChatGPT and open **Teams**. Create a team, add a public GitHub project and generate a separate invitation code for each teammate. Codes expire after 24 hours and work once. To join, enter your display name and the code in **Create a team or accept an invitation**.
+Explore public pull requests without signing in. To collaborate, sign in with ChatGPT and open **Teams**. Create a team, add a public GitHub project and generate a separate invitation code for each teammate. Codes expire after 24 hours and work once. To join, open the invitation link or enter the code, then confirm your display name in **Create a team or accept an invitation**.
 
-Claim an unassigned review, complete it or release it back to the team. Refresh the team to see new assignments and updated PR revisions. The dashboard shows your open work, your team's completed reviews and each member's progress for the selected project. Only members see shared assignments.
+Claim an unassigned review, complete it or release it back to the team. Assignments update automatically every 12 seconds in a visible tab. GitHub revisions refresh every three minutes. Use **Refresh now** to check sooner. The dashboard shows your open work, your team's completed reviews and each member's progress for the selected project. Only members see shared assignments.
 
 Use **Personal** to track your own review progress across public GitHub repositories. Filter by pull request author, compare oldest-first and recently updated queues, and revisit reviews when new commits arrive. The [backend guide](backend/README.md) covers authentication, storage, tests and local development.
 
