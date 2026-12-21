@@ -11,6 +11,7 @@
   "scripts": {
     "guard": "node src/cli.ts guard",
     "drill:causal": "node scripts/causal-drill.ts",
+    "drill:languages": "node scripts/language-drill.ts",
     "drill:review": "node scripts/review-drill.ts",
     "drill:guard": "node scripts/guard-drill.ts",
     "drill:vault": "node scripts/vault-drill.ts",
@@ -44,7 +45,9 @@
     "@typescript-eslint/parser": "8.76.0",
     "eslint": "10.17.0",
     "eslint-plugin-sonarjs": "4.2.3",
-    "typescript": "6.0.3"
+    "tree-sitter-wasms": "0.1.13",
+    "typescript": "6.0.3",
+    "web-tree-sitter": "0.25.10"
   },
   "devDependencies": {
     "@types/node": "26.6.12"

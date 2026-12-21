@@ -1,3 +1,4 @@
+import { prepareLanguage } from "./structural.ts";
 import { readFileSync, statSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { readCatalog, type Location } from "./catalog.ts";
@@ -51,6 +52,11 @@ export async function reviewCommand(cmd: keyof typeof commands, args: string[], 
     statement: v.statement === undefined ? undefined : Number(v.statement) });
   const plan = () => ({ through: Number(v.through ?? readCatalog(loc).frames.length),
     skip: v.skip?.map(Number) ?? [], keep: v.keep ?? [] });
+  if (v.path) await prepareLanguage(v.path);
+  if (cmd === "deliver") {
+    const target = listReviews(loc, code())[0]?.plan.target;
+    if (target) await prepareLanguage(target.path);
+  }
   switch (cmd) {
     case "sync": emit(syncPack(loc, to())); break;
     case "resilience": {

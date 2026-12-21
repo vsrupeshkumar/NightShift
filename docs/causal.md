@@ -35,6 +35,8 @@ npm run guard -- review --skip 2 --path quote.cjs --symbol quote --statement 1 -
 
 ## How dependency checks work
 
+See [language support and release drills](languages.md) for the additional Tree-sitter grammars and [the Chrome extension](../extension/README.md) to send a GitHub selection into this workflow.
+
 The TypeScript parser reads valid UTF-8 JavaScript and TypeScript up to 1 MiB per source file. Supported selectors are named top-level functions, single-variable block-bodied arrows or function expressions, and named class methods such as Cart.sum. Use a simple identifier or Class.method. Select a changed node that exists in both versions. For a statement the parser matches a unique direct child by syntax kind and simple binding where available. Repeated ambiguous expressions, structural additions, deletions and renames need a broader manual review.
 
 The projection replaces the selected span with its earlier text, reparses it and replays subsequent edits across the working tree, index and commits. Later direct overlap, possible new readers of a changed binding, and changed references to the symbol can stop export. The receipt identifies the checkpoint, agent, file, Git layer and reason. Paths and symbol names may be sensitive. Keep receipts private.

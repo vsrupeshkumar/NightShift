@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { capture, type Contract } from "../recovery/capture.ts";
-import { changedCaller, identify, project, validateTarget, type Target } from "./causal.ts";
+import { changedCaller, identify, isSource, project, validateTarget, type Target } from "./causal.ts";
 import { blobId, git, inventory, line, MAX_BYTES, regularFile, safePath, scratch } from "../recovery/git.ts";
 import { readPackage, restore, restoreHistory } from "../recovery/restore.ts";
 import { verify } from "../recovery/verify.ts";
@@ -168,9 +168,9 @@ function replay(root: string, loc: Location, book: Catalog, request: Selection) 
         if (discarded && !target) affected.add(path);
         else if (affected.has(path)) shared.add(path);
         let via = "remove";
-        if (target && !discarded && after && path !== target.path && /\.[cm]?[jt]sx?$/i.test(path)) {
+        if (target && !discarded && path !== target.path && isSource(path)) {
           try {
-            if (changedCaller(target, path, before && content(prev, plane, path), content(point, plane, path))) {
+            if (changedCaller(target, path, before && content(prev, plane, path), after ? content(point, plane, path) : Buffer.alloc(0))) {
               throw new Error("A later source change may call " + target.symbol + ".");
             }
           } catch (e) {
