@@ -13,7 +13,7 @@ npm ci
 npm run guard
 ```
 
-Open the private link. The demo removes the first agent’s price edit and preserves the second agent’s currency edit in the same file. Select **#4** and rehearse to see a conflicting review. Run `npm run drill:guard` for the 59-file experiment.
+Open the private link. The demo removes the first agent’s price edit and preserves the second agent’s currency edit in the same file. Select **#4** and rehearse to see a conflicting review. Choose **Compare fixes** to inspect two verified alternatives. [Review and deliver a rollback](docs/review.md) or run `npm run drill:review` for an automated check. Run `npm run drill:guard` for the 59-file experiment.
 
 [Protect a real workspace](docs/guard.md) · [Mobile conflict view](docs/img/guard-mobile.png) · [Optional A/B tests](docs/guard.md#test-both-versions-before-export)
 

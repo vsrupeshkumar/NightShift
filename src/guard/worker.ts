@@ -1,9 +1,10 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { sampleTimeline } from "./demo.ts";
 import { rollback } from "./replay.ts";
+import { options } from "./options.ts";
 
 const { temp, query } = workerData;
 const loc = workerData.loc ?? sampleTimeline(temp);
-// No browser-provided destinations, commands, storage paths or source directories.
-const result = query ? rollback(loc, { through: query.through, skip: query.skip, keep: query.keep }) : undefined;
+// Only the validated selection is accepted. Never forward command or destination options.
+const result = query && (query.preference ? options(loc, query.plan, 5, query.preference) : rollback(loc, query.plan));
 parentPort!.postMessage({ loc, result });

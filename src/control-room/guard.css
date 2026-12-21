@@ -54,3 +54,13 @@ summary{color:var(--mint);cursor:pointer}
  .summary-cell strong{font-size:20px}.action .chip{max-width:100px}
  #play{white-space:normal}
 }
+#compare{margin:16px 0;padding:16px;border:1px solid #35544c;background:#0f1e1d;border-radius:10px}
+#compare h3{font-size:19px}
+#compare p{font-size:13px}
+#compare .actions{margin-top:12px}
+#compare select{font-size:12px;min-width:0}
+#compare .caption{margin:10px 0 0}
+#routes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px}
+.choice{background:var(--bg);border-radius:8px;padding:14px;display:flex;flex-direction:column;gap:8px;overflow-wrap:anywhere}
+.choice button{margin-top:auto}
+.choice .warning{color:var(--amber);font-size:13px}

@@ -43,6 +43,7 @@ test("rehearse a minimum set, withdraw a crucial copy, inspect the blocked recei
     await page.getByRole("link", { name: "Evidence" }).click();
     assert.match(await page.locator("#rescueNote").innerText(), /2 unresolved/);
     await page.getByRole("link", { name: "Recovery lab" }).click();
+    await page.locator("#trial").waitFor({ state: "visible", timeout: 10000 });
     assert.ok(await page.locator("#trial").isVisible());
     assert.deepEqual(errors, []);
   } finally {

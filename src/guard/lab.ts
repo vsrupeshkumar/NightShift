@@ -3,36 +3,47 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { readCatalog, view, type Location } from "./catalog.ts";
+import { Governor, Rehearsals } from "./admission.ts";
+import { normalize, type Plan, type Preference, type Search } from "./options.ts";
 import type { Replay } from "./replay.ts";
 
-type Query = { through: number; skip: number[]; keep: string[] };
-export function parseQuery(body: Record<string, unknown>): Query | null {
+export function parseQuery(body: Record<string, unknown>): Plan | null {
   const { through, skip, keep } = body;
-  if (Object.keys(body).length !== 3 || typeof through !== "number" || !Number.isSafeInteger(through) ||
-      !Array.isArray(skip) || !skip.length || !skip.every(Number.isSafeInteger) ||
-      !Array.isArray(keep) || !keep.every(s => typeof s === "string")) return null;
-  return { through, skip, keep };
+  if (Object.keys(body).length !== 3 || typeof through !== "number" ||
+      !Array.isArray(skip) || !Array.isArray(keep)) return null;
+  try { return normalize({ through, skip, keep }); } catch { return null; }
 }
 
+type Job = { plan: Plan; preference?: Preference };
+type Message = { loc: Location; result?: Replay | Search };
 export class GuardLab {
   private loc?: Location;
   private temp?: string;
   private closed = false;
   private busy = false;
-  constructor(loc?: Location) { this.loc = loc; }
+  private starting?: Promise<Message>;
+  private queue: Rehearsals<Replay | Search>;
+  constructor(loc?: Location, policies = {
+    preview: { kind: "bucket" as const, capacity: 12, intervalMs: 60000 },
+    compare: { kind: "window" as const, capacity: 4, intervalMs: 60000 },
+  }) {
+    this.loc = loc;
+    this.queue = new Rehearsals(new Governor(policies));
+  }
   close() {
     this.closed = true;
+    this.queue.close();
     if (!this.busy && this.temp) rmSync(this.temp, { recursive: true, force: true, maxRetries: 3 });
   }
-  private async work(query?: Query) {
+  private async work(query?: Job) {
     if (this.closed || this.busy) throw new Error("Timeline busy.");
     this.busy = true;
     try {
-      return await new Promise<{ loc: Location; result?: Replay }>((resolve, reject) => {
+      return await new Promise<Message>((resolve, reject) => {
         const worker = new Worker(new URL("./worker.ts", import.meta.url), {
           execArgv: [], workerData: { loc: this.loc, temp: this.temp, query },
         });
-        let message: { loc: Location; result?: Replay } | undefined;
+        let message: Message | undefined;
         worker.once("message", data => { message = data; });
         worker.once("error", reject);
         worker.once("exit", code => {
@@ -48,15 +59,20 @@ export class GuardLab {
   async info() {
     if (this.closed) throw new Error("Timeline closed.");
     if (!this.loc) {
-      if (this.busy) throw new Error("Preparing the demonstration.");
-      if (this.temp) rmSync(this.temp, { recursive: true, force: true });
-      this.temp = mkdtempSync(join(tmpdir(), "guard-demo-"));
-      this.loc = (await this.work()).loc;
+      if (!this.starting) {
+        if (this.temp) rmSync(this.temp, { recursive: true, force: true });
+        this.temp = mkdtempSync(join(tmpdir(), "guard-demo-"));
+        this.starting = this.work();
+      }
+      try { this.loc = (await this.starting).loc; }
+      finally { this.starting = undefined; }
     }
     return { synthetic: !!this.temp, ...view(readCatalog(this.loc)) };
   }
-  async preview(query: Query) {
+  async preview(input: Plan, preference?: Preference) {
     if (!this.loc) throw new Error("Load the timeline first.");
-    return (await this.work(query)).result!;
+    const plan = normalize(input);
+    const job = { plan, preference };
+    return this.queue.submit(preference ? "compare" : "preview", JSON.stringify(job), async () => (await this.work(job)).result!);
   }
 }

@@ -5,6 +5,7 @@ import { capture, inspect, sensitiveFilename, type Contract } from "../recovery/
 import { digest, git, inside, newDirectory, paths, safePath, scratch } from "../recovery/git.ts";
 import { restore } from "../recovery/restore.ts";
 import { decode } from "../vault/decode.ts";
+import { consume, validatePolicy, type Policy } from "./admission.ts";
 import { readKey } from "../vault/format.ts";
 import { protect } from "../vault/vault.ts";
 import { exclusive, frameAt, partsFor, readCatalog, save, view, type Catalog, type Frame, type Health, type Location } from "./catalog.ts";
@@ -90,13 +91,44 @@ export function extend(loc: Location, limit: number) {
   });
 }
 
+function validateAgent(name: string) {
+  if (!/^[A-Za-z][A-Za-z0-9_.-]{0,47}$/.test(name) || /^(baseline|unassigned)$/i.test(name)) throw new Error("Choose a short, distinct agent name.");
+}
+
+export function configure(loc: Location, agent: string, policy?: Policy | "blocked" | "off") {
+  validateAgent(agent);
+  return exclusive(loc, () => {
+    const book = readCatalog(loc);
+    const existing = book.limits?.find(rule => rule.agent === agent);
+    if (!policy) return existing ?? { agent, policy: "off" };
+    if (typeof policy === "object") validatePolicy(policy);
+    if (JSON.stringify(existing?.policy) === JSON.stringify(policy)) return existing;
+    book.limits = (book.limits ?? []).filter(rule => rule.agent !== agent);
+    if (policy !== "off") book.limits.push({ agent, policy });
+    if (book.limits.length > 64) throw new Error("Too many agent policies.");
+    save(loc, book);
+    return { agent, policy };
+  });
+}
+
 export type Boundary = { begin: string } | { end: string } | undefined;
 export function checkpoint(loc: Location, change?: Boundary) {
   return exclusive(loc, () => {
     const book = readCatalog(loc);
+    let permit;
+    const rule = change && "begin" in change ? book.limits?.find(r => r.agent === change.begin) : undefined;
     if (change && "begin" in change) {
-      if (!/^[A-Za-z][A-Za-z0-9_.-]{0,47}$/.test(change.begin) || /^(baseline|unassigned)$/i.test(change.begin)) throw new Error("Choose a short, distinct agent name.");
+      validateAgent(change.begin);
       if (book.active) throw new Error("End the current agent turn first.");
+      if (rule) {
+        if (rule.policy === "blocked") throw new Error("This agent is blocked from starting turns.");
+        permit = consume(rule.policy, Date.now(), rule.state);
+        if (!permit.decision.allowed) {
+          rule.state = permit.state;
+          save(loc, book);
+          throw new Error("Agent turn limit reached. Retry in " + permit.decision.retryMs + " ms.");
+        }
+      }
     }
     if (change && "end" in change && (book.active === null || change.end !== book.active)) throw new Error("Agent does not own the active turn.");
     const hadIssue = !!book.issue;
@@ -110,12 +142,13 @@ export function checkpoint(loc: Location, change?: Boundary) {
       save(loc, book);
       throw e;
     }
+    if (rule && permit) rule.state = permit.state;
     if (change && "begin" in change) { book.turn++; book.active = change.begin; }
     if (change && "end" in change) book.active = null;
     book.issue = null;
     book.observed = now();
     if (change || captured || hadIssue) save(loc, book);
-    return { captured, id: book.frames.length, active: book.active, observed: book.observed };
+    return { captured, quota: permit?.decision, id: book.frames.length, active: book.active, observed: book.observed };
   });
 }
 
@@ -170,7 +203,18 @@ export function audit(loc: Location, scope: "all" | "rotate" | number = "all") {
     for (const result of results) {
       const f = frameAt(current, result.id);
       if (f.generation !== result.generation) throw new Error("Timeline changed. Retry verification.");
-      if (result.health.at >= f.health.at) f.health = result.health;
+      if (result.health.at < f.health.at) continue;
+      if (current.reviews && f.health.status !== result.health.status) {
+        const ledger = current.reviews;
+        const notices = ledger.notices ??= [];
+        for (const item of ledger.items) {
+          if (!item.watched || item.phase === "cancelled" || item.phase === "delivered" ||
+              f.id > item.plan.through || f.id < Math.min(...item.plan.skip) - 1) continue;
+          notices.push({ code: item.code, id: f.id, from: f.health.status, to: result.health.status, at: result.health.at });
+          if (notices.length > 256) notices.shift();
+        }
+      }
+      f.health = result.health;
     }
     save(loc, current);
   });
