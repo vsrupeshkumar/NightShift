@@ -9,12 +9,13 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/lab.css">
 <script defer src="/lab.js"></script>
+<script defer src="/rescue.js"></script>
 </head>
 <body>
 <header>
   <div class="wrap bar">
     <a class="logo" href="/recovery"><svg aria-hidden="true" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M8 6v17a6 6 0 0 0 6 6h11M26 28V11a6 6 0 0 0-6-6h-5M8 17h18"/><circle cx="8" cy="5" r="3.6"/><circle cx="26" cy="29" r="3.6"/></svg>StillGone</a>
-    <nav aria-label="Recovery views"><a href="#lab">Recovery lab</a><a href="#evidence">Evidence</a><a href="#room">Crew room</a></nav>
+    <nav aria-label="Recovery views"><a href="#lab">Recovery lab</a><a href="#salvage">Rescue</a><a href="#evidence">Evidence</a><a href="#room">Crew room</a></nav>
     <a class="return" href="/" __ROOM__>Night Shift ↗</a>
     <span class="local"><i></i>Local only</span>
   </div>
@@ -58,7 +59,50 @@
     </div>
     <div id="matrix" class="panel" hidden></div>
   </section>
+  <section id="salvage" hidden>
+    <div class="intro">
+      <div><div id="rescueOrigin" class="eyebrow">Workspace rescue</div>
+        <h1>Which copy can <em>save it?</em></h1>
+        <p id="incident">Choose local evidence and rehearse a repair in a disposable checkout.</p>
+      </div>
+      <div class="actions"><button id="saveProof" hidden>Save receipt</button><button id="recheck" class="primary" disabled>Rehearse rescue</button></div>
+    </div>
+    <div id="rescueStatus" class="ribbon" role="status">Connecting to the local worker…</div>
+    <div class="grid rescueGrid">
+      <aside>
+        <div class="heading"><h2>Available copies</h2><button id="allCopies" disabled>All</button></div>
+        <div id="copies"></div>
+        <p class="caption">Switch copies off to simulate a loss. The original files stay untouched.</p>
+      </aside>
+      <article class="panel" id="rescueResult" aria-busy="true">
+        <div id="awaiting">Waiting for evidence…</div>
+        <div id="findings" hidden>
+          <div class="eyebrow" id="damage"></div>
+          <h3 id="rescueTitle"></h3>
+          <div id="stats"></div>
+          <div id="trail"></div>
+          <div class="trees" id="treeProof"></div>
+          <h4 id="planLabel">Smallest working sets</h4>
+          <div id="choices" class="actions"></div>
+          <p class="caption" id="planHelp"></p>
+        </div>
+      </article>
+    </div>
+    <details id="instructions"><summary>Recover a real workspace</summary>
+      <p>Start with a trusted contract.json and any surviving layers. Choose only snapshots and files you have permission to use. The browser runs a temporary rehearsal. Save a verified package from the terminal.</p>
+      <pre>npm run salvage -- --package ../damaged --donor ../earlier --piece ../export.txt
+npm run recovery -- salvage --package ../damaged --donor ../earlier --piece ../export.txt --out ../repaired
+npm run recovery -- restore --package ../repaired --to ../recovered</pre>
+      <p>Packages contain plaintext code and history. Receipts include private relative filenames. Keep both private.</p>
+    </details>
+  </section>
   <section id="evidence" hidden>
+    <div id="rescueEvidence" class="panel" hidden>
+      <div class="heading"><h2>Rescue receipt</h2><button id="exportRescue">Save rescue JSON</button></div>
+      <p id="rescueNote"></p><pre id="rescueRecord"></pre>
+    </div>
+    <p id="noEvidence">Rehearse a rescue or run a recovery comparison to review its evidence.</p>
+    <div id="recoveryEvidence" hidden>
     <div class="heading"><h2>Recovery evidence</h2>
       <div class="actions"><button id="markdown">Save report</button><button id="export">Save JSON</button></div></div>
     <div class="panel"><p id="metadata" class="mono"></p><h3 id="summary"></h3>
@@ -66,6 +110,7 @@
     <div class="panel" id="examples" hidden></div>
     <div class="panel"><label for="receipt">Inspect a receipt</label> <select id="receipt"></select>
       <pre id="record"></pre></div>
+    </div>
   </section>
   <section id="room" hidden>
     <div class="heading"><h2>Crew room</h2><span class="mono">Local commands · no model calls</span></div>

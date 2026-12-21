@@ -44,11 +44,15 @@ function sourceIdentity(repo: string) {
   return { head, ref, format: format as Contract["format"] };
 }
 
+export function sensitiveFilename(p: string) {
+  return /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.netrc|id_rsa|id_ed25519|.*\.(?:key|pem|p12))$/i.test(p);
+}
+
 function selectedDrafts(repo: string, selected: string[]): string[] {
   if (!selected.length) return [];
   const available = new Set(paths(git(repo, ["ls-files", "--others", "--exclude-standard", "-z"])));
   const drafts = [...new Set(selected.map(safePath))].sort();
-  if (drafts.some(p => !available.has(p) || /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.netrc|id_rsa|id_ed25519|.*\.(?:key|pem|p12))$/i.test(p))) {
+  if (drafts.some(p => !available.has(p) || sensitiveFilename(p))) {
     throw new Error("Drafts must be explicit, non-ignored, untracked files. Sensitive filenames are refused.");
   }
   return drafts;
@@ -82,21 +86,28 @@ export function scanFiles(repo: string, index: Entry[], drafts: string[], format
   return { files, work, extra };
 }
 
-function stagedChanges(repo: string, head: Entry[], index: Entry[]): Change[] {
+/** The v1 delta order is part of the artifact digest. Reuse it for reconstruction. */
+export function stagedLayout(head: Entry[], index: Entry[]) {
   const old = new Map(head.map(e => [e.path, e]));
-  const changes: Change[] = [];
-  let space = MAX_BYTES;
+  const changes: Array<{ path: string; mode: Entry["mode"]; oid: string | null }> = [];
   for (const e of index) {
     const prev = old.get(e.path);
-    if (prev?.oid !== e.oid || prev?.mode !== e.mode) {
-      const data = git(repo, ["cat-file", "blob", e.oid]);
-      space -= data.length;
-      if (space < 0) throw new Error("Index delta exceeds the package limit.");
-      changes.push({ path: e.path, mode: e.mode, data: data.toString("base64") });
-    }
+    if (prev?.oid !== e.oid || prev?.mode !== e.mode) changes.push(e);
     old.delete(e.path);
   }
-  return changes.concat([...old.values()].map(e => ({ path: e.path, mode: e.mode, data: null })));
+  for (const e of old.values()) changes.push({ path: e.path, mode: e.mode, oid: null });
+  return changes;
+}
+
+function stagedChanges(repo: string, head: Entry[], index: Entry[]): Change[] {
+  let space = MAX_BYTES;
+  return stagedLayout(head, index).map(({ path, mode, oid }) => {
+    if (oid === null) return { path, mode, data: null };
+    const data = git(repo, ["cat-file", "blob", oid]);
+    space -= data.length;
+    if (space < 0) throw new Error("Index delta exceeds the package limit.");
+    return { path, mode, data: data.toString("base64") };
+  });
 }
 
 function save(dir: string, name: string, value: unknown) {

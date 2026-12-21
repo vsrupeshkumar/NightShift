@@ -5,11 +5,16 @@ import { createRun, executeRun, handover } from "./run.ts";
 import { readPackage, restore } from "./restore.ts";
 import { verify } from "./verify.ts";
 import { RecoveryDesk, drill, resumeDir } from "./desk.ts";
+import { RescueLab } from "./rescue-lab.ts";
+import { salvage, type Rescue } from "./salvage.ts";
 import { defaultConfig } from "../config.ts";
 
 const help = [
   "StillGone · rehearse a Git workspace restore locally",
   "npm run lab [-- --package DIR | --id UUID]  Open the recovery lab",
+  "npm run salvage                          Open the missing-layer drill",
+  "npm run salvage -- --package DAMAGED [--donor OTHER] [--piece FILE]",
+  "npm run recovery -- salvage --package DAMAGED [--donor OTHER] [--piece FILE] [--out NEW_PACKAGE]",
   "npm run recovery -- suite                 Run 16 cases × 3 strategies",
   "npm run recovery -- case --mask 15        Replay one case (0–15)",
   "npm run recovery -- omissions             Withhold each layer in turn",
@@ -32,12 +37,34 @@ export async function recovery(args: readonly string[]) {
   const { values: opts, positionals } = parseArgs({ args: [...args], allowPositionals: true, options: {
     repo: { type: "string" }, out: { type: "string" }, package: { type: "string" }, to: { type: "string" },
     "include-history": { type: "boolean" }, draft: { type: "string", multiple: true },
+    salvage: { type: "boolean" }, donor: { type: "string", multiple: true }, piece: { type: "string", multiple: true },
     mask: { type: "string" }, port: { type: "string" }, id: { type: "string" }, help: { type: "boolean" },
   } });
   const [command] = positionals;
   if (!command || opts.help) { console.log(help); return 0; }
   if (positionals.length !== 1) throw new Error(help);
   const home = resolve(".stillgone", "runs");
+  const rescueLab = command === "lab" && opts.salvage;
+  if ((opts.salvage && !rescueLab) || ((opts.donor || opts.piece) && !rescueLab && command !== "salvage")) {
+    throw new Error("Use the salvage command or run npm run salvage for the browser.");
+  }
+  let rescue: Rescue | undefined;
+  if (rescueLab || command === "salvage") {
+    if (opts.id || opts.to || opts.repo || opts.draft || opts["include-history"] || opts.mask || (rescueLab && opts.out)) {
+      throw new Error("Choose --package, --donor and --piece. Only CLI salvage can save a new package with --out.");
+    }
+    if (opts.package || opts.donor || opts.piece || command === "salvage") {
+      rescue = { target: required("package", opts.package), sources: [
+        ...(opts.donor ?? []).map(path => ({ kind: "snapshot" as const, path })),
+        ...(opts.piece ?? []).map(path => ({ kind: "file" as const, path })),
+      ] };
+    }
+    if (command === "salvage" && rescue) {
+      const proof = salvage(rescue, opts.out);
+      console.log(JSON.stringify(proof, null, 2));
+      return proof.status === "verified" ? 0 : 2;
+    }
+  }
   if (command === "capture") {
     if (!opts["include-history"]) throw new Error("This saves all history reachable from HEAD and tracked edits, in plaintext. Review them, then pass --include-history.");
     const out = required("out", opts.out);
@@ -57,13 +84,13 @@ export async function recovery(args: readonly string[]) {
   }
   if (command === "lab") {
     const { startControlRoom, stopSignal } = await import("../serve.ts");
-    const desk = new RecoveryDesk(home, opts.package);
+    const desk = new RecoveryDesk(home, rescueLab ? undefined : opts.package);
     const port = Number(opts.port ?? 4747);
     if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("Invalid port.");
-    const room = await startControlRoom({ config: defaultConfig(), desk, port, labOnly: true });
+    const room = await startControlRoom({ config: defaultConfig(), desk, port, labOnly: true, rescue: new RescueLab(rescue, !!rescueLab) });
     try {
       if (opts.id) desk.open(opts.id);
-      else desk.start(opts.package ? "package" : "case", 15);
+      else if (!rescueLab) desk.start(opts.package ? "package" : "case", 15);
       console.log("StillGone recovery lab • open this private local link\n" + room.url);
       await stopSignal();
     } finally {

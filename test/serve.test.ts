@@ -164,6 +164,16 @@ describe("the control room", () => {
     for (const path of ["/report", "/log", "/receipts/AZnsDemo01-a1.md"]) assert.equal((await call(room.port, path, { headers: signedIn })).status, 404, path);
   });
 
+  test("the rescue lab accepts only source numbers chosen from its local configuration", async () => {
+    const path = "/api/salvage";
+    assert.equal((await call(room.port, path)).status, 401);
+    assert.equal((await post(path, { mask: 1 }, { ...signedIn, "Content-Type": "application/json" })).status, 403);
+    assert.equal((await post(path, { mask: 1, path: "/other" })).status, 400);
+    assert.equal((await post(path, { mask: 16 })).status, 400);
+    assert.equal((await post(path, { mask: -1 })).status, 400);
+    assert.equal((await post(path, { mask: 1.5 })).status, 400);
+  });
+
   test("an order from the page: only the page's own JSON request, with its token, reaches the ledger", async () => {
     // The order the demo's scripted Tirion stand-in knows how to carry out, so the night below can ship it.
     const order = { text: DEMO_ORDER.text, file: DEMO_ORDER.path };

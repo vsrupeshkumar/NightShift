@@ -1,21 +1,34 @@
 # StillGone · Night Shift
 
-**If your Git host went offline, would your next commit still contain the right changes?**
+**Can you recover the exact change you staged after the checkout and part of the backup are gone?**
 
-StillGone rehearses recovery locally. It compares your branch and commit, staging area, working files, deletions and approved drafts with a fresh restore. A visually identical folder can still have the wrong content staged.
+StillGone rebuilds missing Git workspace layers from surviving copies you choose. A renamed draft can supply a staged version. An editor export can supply a later edit. Every repaired layer must match its original digest, and a fresh checkout must pass verification before a new package is saved.
 
-![A StillGone comparison showing a staged price of 120 restored as 100, even though the visible files match](site/stillgone.png)
+![StillGone showing which copies can reconstruct three damaged layers](docs/img/rescue.png)
 
-## Try it in under a minute
+## Try the damaged backup drill
 
-Use Node.js 22.18+ and Git. From this checkout run the following commands.
+Use Node.js 22.18+ and Git from this checkout.
+
+```sh
+npm ci
+npm run salvage
+```
+
+Open the private link from your terminal. Choose **Review copy + Editor export**, then remove **Review copy** and rehearse again. Inspect the exact missing version under **Evidence**. [Recover a real package](docs/rescue.md) or [see the mobile view](docs/img/rescue-mobile.png).
+
+This requires an intact StillGone contract and matching history. Keep the contract and independent backups privately before a loss. Recovery packages contain plaintext code. No account credentials are needed.
+
+## Compare ordinary recovery methods
+
+Run the comparison lab from the same checkout.
 
 ```sh
 npm ci
 npm run lab
 ```
 
-Open the private loopback link printed in the terminal. The lab runs three restores in disposable Git repositories. **Visible files** shows the staging mismatch. Choose **Layered restore** to compare the fix. Run all 16 cases, inspect the smallest failures under **Evidence**, or withhold one layer at a time. [See the mobile layout](docs/img/stillgone-mobile.png).
+[Preview the comparison](site/stillgone.png). Open the private loopback link printed in the terminal. The lab runs three restores in disposable Git repositories. **Visible files** shows the staging mismatch. Choose **Layered restore** to compare the fix. Run all 16 cases, inspect the smallest failures under **Evidence**, or withhold one layer at a time. [See the mobile layout](docs/img/stillgone-mobile.png).
 
 | Command | Outcome |
 | --- | --- |

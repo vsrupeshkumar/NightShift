@@ -108,3 +108,34 @@ footer{align-items:start;flex-direction:column}.mono,.local{font-size:11px}#rece
 }
 
 #examples button{margin:12px 8px 0 0}
+
+.rescueHidden{display:none!important}
+.rescueGrid{margin:28px 0}
+.rescueGrid .heading{margin-bottom:14px}
+#salvage .intro p{max-width:680px}
+#rescueStatus{font-size:14px;flex-wrap:wrap}
+#rescueStatus span{color:#bdcfce}
+#rescueResult{overflow-wrap:anywhere}
+#stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);border-radius:9px;margin:19px 0 12px;background:var(--bg)}
+#stats div{padding:12px 15px;border-right:1px solid var(--line)}
+#stats div:last-child{border:0}
+#stats strong{display:block;font-size:24px;letter-spacing:-.4px;margin-top:4px}
+.trace{display:grid;grid-template-columns:1fr 20px 1fr;align-items:center;border-bottom:1px solid var(--line);padding:13px 2px;gap:12px}
+.trace:last-child{border:0}
+.trace code{display:block;color:var(--muted);margin-top:3px}
+.trace strong{font-size:15px;font-weight:600}
+#copies .mono.bad{color:var(--amber)}
+#planLabel{margin:20px 0 10px}
+#instructions{padding:18px 0;border-top:1px solid var(--line)}
+#instructions summary{cursor:pointer;color:var(--mint)}
+#instructions p{margin-top:12px}
+@media(max-width:700px){
+  nav{gap:8px}nav a{font-size:12px}
+  .rescueGrid{margin-top:18px}
+  #stats div{padding:10px 8px}
+  #stats strong{font-size:20px}
+  #stats .mono{display:block;min-height:32px;font-size:10px}
+  .trace{gap:5px;grid-template-columns:1fr 16px 1fr}
+  .trace strong{font-size:13px}
+  .trace code{font-size:11px}
+}

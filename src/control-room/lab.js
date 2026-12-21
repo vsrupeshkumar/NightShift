@@ -6,11 +6,20 @@ const layers = { "index.json": "staging", "work.json": "edits", "drafts.json": "
 const title = r => r.omit ? "Without " + layers[r.omit] : names[r.strategy];
 const tag = r => r.mask === null ? "Local package" : "Case " + String(r.mask).padStart(2, "0");
 const flags = ["Staged", "Edited again", "Deleted", "Draft"];
-const modes = ["lab", "evidence", "room"];
+const modes = ["lab", "salvage", "evidence", "room"];
 let state = {};
 let selected = 1;
 let caseId = 15;
 let generation = 0;
+let rescueContext;
+function updateRescueContext(value) {
+  rescueContext = value;
+  $("rescueEvidence").hidden = !value;
+  $("noEvidence").hidden = !!state.run || !!value;
+  $("rescueNote").textContent = value ? value.gaps : "";
+  $("rescueRecord").textContent = value ? JSON.stringify(value.receipt, null, 2) : "";
+}
+$("exportRescue").onclick = () => $("saveProof").click();
 let timer;
 
 function node(type, text, cls) {
@@ -28,6 +37,9 @@ function setStatus(id, value, type) {
 
 function switchView() {
   const active = modes.includes(location.hash.slice(1)) ? location.hash.slice(1) : "lab";
+  for (const el of document.querySelectorAll("main > .intro, main > .ribbon, main > #err")) {
+    el.classList.toggle("rescueHidden", active === "salvage");
+  }
   for (const id of modes) $(id).hidden = active !== id;
   for (const link of document.querySelectorAll("nav a")) {
     if (link.hash === "#" + active) link.setAttribute("aria-current", "page");
@@ -174,6 +186,8 @@ function render(data) {
   const run = data.run;
   const changed = run?.id !== state.run?.id;
   state = data;
+  $("recoveryEvidence").hidden = !run;
+  $("noEvidence").hidden = !!run || !!rescueContext;
   const local = run?.cases[0] === null;
   $("source").textContent = local ? "Selected local package" : "Synthetic data  /  real Git restores";
   $("real").hidden = !data.hasPackage;
@@ -185,7 +199,11 @@ function render(data) {
   $("run").hidden = data.busy;
   $("err").hidden = !data.failure && !run?.error;
   $("err").textContent = run?.error || data.failure || "";
-  if (!run) return;
+  if (!run) {
+    $("phase").textContent = "Ready";
+    $("count").textContent = "Choose a synthetic case to begin";
+    return;
+  }
   if (changed) {
     caseId = run.cases[0];
     if (!local) $("mask").value = String(caseId);
@@ -240,7 +258,10 @@ function save(report) {
 function reply(command) {
   const current = getResult();
   const li = node("li");
+  const rescueCommand = command === "@inspector gaps" || command === "@scout copies";
   const responses = {
+    "@inspector gaps": () => rescueContext?.gaps ?? "Open Rescue and run a rehearsal first.",
+    "@scout copies": () => rescueContext?.copies ?? "Open Rescue and run a rehearsal first.",
     "@inspector explain": () => explain(current),
     "@scout inventory": () => current ? current.deleted + " expected deletions and " + current.drafts + " approved drafts." : "Select a result.",
     "@scribe summary": () => state.summary?.verdict ?? "Run an experiment first.",
@@ -254,7 +275,7 @@ function reply(command) {
     },
   };
   const text = Object.hasOwn(responses, command) ? responses[command]() : "Choose a local command above.";
-  li.append(node("b", command + (current ? " · " + tag(current) + " / " + title(current) : "")), node("div", text));
+  li.append(node("b", command + (rescueCommand ? " · Rescue" : current ? " · " + tag(current) + " / " + title(current) : "")), node("div", text));
   $("messages").prepend(li);
 }
 
@@ -274,7 +295,7 @@ $("resume").onclick = () => request("resume");
 $("receipt").onchange = receipt;
 $("markdown").onclick = () => save(true);
 $("export").onclick = () => save(false);
-for (const command of ["@inspector explain", "@scout inventory", "@scribe summary", "@restorer replay"]) {
+for (const command of ["@inspector gaps", "@scout copies", "@inspector explain", "@scout inventory", "@scribe summary", "@restorer replay"]) {
   const button = node("button", command);
   button.onclick = () => reply(command);
   $("shortcuts").append(button);

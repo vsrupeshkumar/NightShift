@@ -7,13 +7,25 @@ import { verify } from "./verify.ts";
 export const strategies = ["history", "flat", "layered"] as const;
 export type Strategy = typeof strategies[number];
 
-export function readPackage(path: string): Contract {
-  const dir = realpathSync(path);
-  const c: Contract = JSON.parse(regularFile(dir, "contract.json", MAX_BYTES).toString());
+/** Parse metadata only. Restoration must still pass every artifact check in readPackage. */
+export function parseContract(dir: string, raw: Buffer): Contract {
+  const c: Contract = JSON.parse(raw.toString());
   if (c.version !== 1 || !["sha1", "sha256"].includes(c.format) || !/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(c.head) ||
       !(c.ref === "HEAD" || c.ref.startsWith("refs/heads/")) ||
       ![c.files, c.index, c.drafts, c.deleted].every(Array.isArray)) throw new Error("Invalid recovery contract.");
   if (c.ref !== "HEAD") git(dir, ["check-ref-format", c.ref]);
+  for (const name of artifacts) {
+    const info = c.artifacts?.[name];
+    if (!info || !Number.isSafeInteger(info.bytes) || info.bytes < 0 ||
+        info.bytes > (name === "history.bundle" ? 256 * 1024 * 1024 : MAX_BYTES) ||
+        !/^[a-f0-9]{64}$/.test(info.sha256)) throw new Error("Invalid artifact metadata.");
+  }
+  return c;
+}
+
+export function readPackage(path: string): Contract {
+  const dir = realpathSync(path);
+  const c = parseContract(dir, regularFile(dir, "contract.json", MAX_BYTES));
   for (const artifact of artifacts) {
     const expected = c.artifacts[artifact];
     const found = artifactInfo(dir, artifact);
@@ -22,8 +34,8 @@ export function readPackage(path: string): Contract {
   return c;
 }
 
-function changes(dir: string, name: Artifact): Change[] {
-  const list: Change[] = JSON.parse(regularFile(dir, name, MAX_BYTES).toString());
+export function parseChanges(raw: Buffer): Change[] {
+  const list: Change[] = JSON.parse(raw.toString());
   if (!Array.isArray(list)) throw new Error("Malformed artifact.");
   for (const item of list) {
     safePath(item.path);
@@ -34,7 +46,7 @@ function changes(dir: string, name: Artifact): Change[] {
   return list;
 }
 
-function restoreHistory(dir: string, repo: string, c: Contract) {
+export function restoreHistory(dir: string, repo: string, c: Contract) {
   git(repo, ["init", "-q", "--template=", "--object-format=" + c.format]);
   const bundle = join(dir, "history.bundle");
   git(repo, ["bundle", "verify", bundle]);
@@ -79,7 +91,7 @@ export function restore(path: string, destination: string, strategy: Strategy = 
     restoreHistory(dir, repo, c);
     if (strategy !== "history") {
       for (const name of ["index.json", "work.json", "drafts.json"] as const) {
-        if (name !== omit) applyLayer(repo, changes(dir, name), name === "index.json" && strategy === "layered", c.format);
+        if (name !== omit) applyLayer(repo, parseChanges(regularFile(dir, name, MAX_BYTES)), name === "index.json" && strategy === "layered", c.format);
       }
     }
     return verify(repo, c);

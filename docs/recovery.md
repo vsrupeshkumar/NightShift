@@ -2,6 +2,8 @@
 
 StillGone answers a narrow question. If the original checkout and remote disappear, can the selected files and staged changes be restored from this package alone?
 
+If your contract survives and some package files are missing or damaged, see [Rescue a damaged package](rescue.md).
+
 ## Five minutes with the lab
 
 Run `npm ci` in this repository, then `npm run lab`. Open the private URL in your terminal on the same machine. The standalone lab binds to loopback, requires a random key, and exposes no maintenance commands. In the existing Night Shift control room, select **Recovery lab** to use the same experiments.
