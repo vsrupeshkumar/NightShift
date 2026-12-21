@@ -1,5 +1,9 @@
 # StillGone · Night Shift
 
+[Log in to the private review desk](https://nightshift-repo-room.vishwajith-v-5307.chatgpt.site/) · [Explore the public demo](https://vsrupeshkumar.github.io/NightShift/demo/)
+
+Track your personal review progress across public GitHub repositories. Filter by pull request author, compare oldest-first and recently updated queues, and revisit reviews when new commits arrive. The [backend guide](backend/README.md) covers authentication, storage, tests and local development.
+
 **Remove one coding agent’s edits while keeping a later agent’s independent work.** StillGone Guard watches a local Git checkout, protects snapshots in Vault and rehearses restores. Label each agent’s turn, choose the changes to omit and inspect the result in a separate Git checkout. A conflicting edit stops the replay.
 
 ![Guard rehearsing a selective rollback](docs/img/guard.png)

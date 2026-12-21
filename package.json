@@ -37,7 +37,7 @@
     "test:browser": "node --test --test-reporter=spec \"test/browser/**/*.e2e.ts\"",
     "precoverage": "node -e \"require('node:fs').mkdirSync('coverage',{recursive:true})\"",
     "coverage": "node --test --test-concurrency=2 --experimental-test-coverage --test-coverage-include=\"src/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \"test/**/*.test.ts\"",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test && npm --prefix backend test"
   },
   "dependencies": {
     "@future-agi/omega-core": "1.2.0",

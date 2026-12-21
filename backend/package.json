@@ -1,0 +1,1 @@
+{"private":true,"type":"module","scripts":{"test":"node --test test.mjs","dev":"NODE_USE_ENV_PROXY=1 node preview.mjs","build":"bash scripts/build.sh"}}
