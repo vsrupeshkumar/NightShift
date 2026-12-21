@@ -1,0 +1,46 @@
+name: Public review feed
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, closed, edited, ready_for_review, converted_to_draft]
+  schedule:
+    - cron: '19,49 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: public-review-feed
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'vsrupeshkumar/NightShift' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      # Only public metadata, no checkout, no execution of pull request code.
+      - name: Refresh the public PR feed when the data changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = false
+          gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&sort=updated&direction=desc&per_page=50" |
+            jq -c '[.[] | {number,title,author:(.user.login // "Deleted account"),revision:.head.sha,updated:.updated_at,created:.created_at,status:(if .merged_at then "merged" elif .state=="closed" then "closed" elif .draft then "draft" else "open" end)}]' > rows.json
+          path="repos/$GITHUB_REPOSITORY/contents/reviews.json"
+          sha=""
+          if gh api "$path?ref=gh-pages" > prior.json; then
+            sha=$(jq -r .sha prior.json)
+            jq -r .content prior.json | base64 -d > old.json
+            if jq -e --slurpfile rows rows.json '.rows == $rows[0]' old.json >/dev/null; then exit 0; fi
+          fi
+          jq -n --slurpfile rows rows.json '{fetched:(now*1000|floor),rows:$rows[0]}' > feed.json
+          jq -n --rawfile data feed.json --arg sha "$sha" '
+            {branch:"gh-pages",message:"Refresh public review feed",content:($data|@base64)}
+            + if $sha == "" then {} else {sha:$sha} end' |
+            gh api --method PUT "$path" --input - --silent
