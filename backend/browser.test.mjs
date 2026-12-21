@@ -104,6 +104,7 @@ async function collaborate(owner,peer,base){
  await peer.fill('#nickname','Peer');
  await click(peer,'#join button');
  await peer.waitForSelector('#tasks article');
+ await peer.waitForSelector('#teamIntel button');
  assert.equal(await peer.isVisible('#owner'),false);
  assert.ok((await peer.innerText('#teamName')).includes(title));
  await fits(peer);
@@ -214,4 +215,51 @@ test('isolated Chromium: landing with invitation works despite a missing persona
  await page.waitForSelector('#code');
  assert.equal((await page.inputValue('#code')).length,36);
  assert.equal(new URL(page.url()).hash,'');
+});
+
+test('production: rank real cli/cli reviews, expand and change repositories', {skip:!process.env.LIVE}, async t=>{
+ const browser=await launch(t),page=await open(browser,t,true);
+ await page.goto(live);
+ await page.fill('#publicRepo','cli/cli');
+ await page.press('#publicRepo','Enter');
+ await page.locator('#publicStatus').filter({hasText:'cli/cli'}).waitFor();
+ await page.click('#publicIntel button');
+ await page.waitForSelector('#publicIntel article',{timeout:95000});
+ const panel=page.locator('#publicIntel');
+ assert.match(await panel.innerText(),/300 history records/);
+ assert.match(await panel.locator('article a').first().getAttribute('href'),/^https:\/\/github.com\/cli\/cli\/pull\/\d+$/);
+ await panel.locator('summary').click();
+ await panel.getByText(/^Show all/).click();
+ const scores=await panel.locator('article strong').allTextContents();
+ assert.ok(scores.length>5);
+ const points=scores.map(x=>x==='Draft'?-1:parseInt(x));
+ assert.deepEqual(points,[...points].sort((a,b)=>b-a));
+ await fits(page);
+ await panel.getByText('Show top five').click();
+ assert.equal(await panel.locator('article').count(),5);
+ await page.fill('#publicRepo',repo);
+ await page.press('#publicRepo','Enter');
+ await page.waitForSelector('#publicList article');
+ assert.equal(await panel.locator('article').count(),0);
+});
+
+test('priority retry, missing history, no open PRs and mobile layout',async t=>{
+ const browser=await launch(t),page=await fixturePage(browser,t,localDB(),'analyst',true);
+ await ready(page);
+ await click(page,'#connect button');
+ let attempts=0;
+ await page.route('https://api.github.com/**',route=>{
+   if(!route.request().url().includes('state=open')||++attempts===1)return route.fulfill({status:403});
+   return route.fulfill({json:attempts===2?[{number:3,title:'Review <test>',labels:[{name:'P0'}],requested_teams:[{}],created_at:'2020-01-01',updated_at:'2020-01-02'}]:[]});
+ });
+ const panel=page.locator('#deskIntel');
+ await panel.getByText('Rank open PRs').click();
+ await panel.getByText(/Could not rank/).waitFor();
+ await panel.getByText('Recalculate').click();
+ await panel.getByText('90/100').waitFor();
+ assert.match(await panel.innerText(),/history incomplete/);
+ await fits(page);
+ await panel.getByText('Recalculate').click();
+ await panel.getByText(/has no open/).waitFor();
+ assert.equal(await panel.locator('article').count(),0);
 });

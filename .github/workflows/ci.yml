@@ -35,6 +35,7 @@ jobs:
 
       - run: npm ci
       - run: npm run typecheck
+      - run: node --test experiments/attention/test.mjs
 
       # Every test, the automated pull-the-plug test among them, with coverage written to coverage/lcov.info.
       - run: npm run coverage

@@ -26,3 +26,14 @@ test('empty queue and invalid date', () => {
   assert.deepEqual(analyze([],[]),[])
   assert.throws(()=>analyze([{...pr,createdAt:'invalid'}],[],now),/timestamps/)
 })
+
+import {rankPulls} from '../../backend/worker/index.js'
+test('dashboard and dialect scorer agree on common GitHub signals', () => {
+  const pulls = Array.from({length:24},(_,i)=>({...pr,number:i+1,isDraft:i%7===0,
+    updatedAt:ago(i*5),labels:i%3?[{name:'Priority: high'}]:[],reviewRequests:i%2?[{}]:[]}))
+  const scored = rankPulls(pulls.map(p=>({...p,created_at:p.createdAt,updated_at:p.updatedAt,
+    draft:p.isDraft,requested_reviewers:p.reviewRequests})),history.map(p=>({...p,
+    created_at:p.createdAt,closed_at:p.closedAt})),now)
+  assert.deepEqual(scored.map(r=>[r.pr.number,r.score,r.sample,r.remaining]),
+    analyze(pulls,history,now).map(r=>[r.number,r.score,r.sample,r.remaining]))
+})

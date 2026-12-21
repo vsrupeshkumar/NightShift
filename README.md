@@ -280,3 +280,19 @@ bootstrap and library build instructions under “Building without proofs”,
 then set `RATTLE_ROOT` to the absolute path of the upstream `rattle/`
 directory containing `build/rattle` and `bazel-bin`. This experimental
 path uses `--unproved` and has no formal verification or production support.
+
+### PR Intelligence on the hosted dashboard
+
+Open the [review desk](https://nightshift-repo-room.vishwajith-v-5307.chatgpt.site/),
+explore a public repository, then choose **Rank open PRs**. The same panel
+is available above personal and team reviews. **Recalculate** fetches a
+fresh snapshot from GitHub. Ranking covers the newest 100 open PRs, so
+it may include items outside the 50 recently updated reviews in the desk.
+It leaves team assignments and personal progress unchanged.
+
+The browser uses a JavaScript implementation of the local scoring rules.
+GitHub's public REST list provides explicit pending reviewer and team
+requests, without the aggregate approval or required-review decision
+available through the CLI. Each run uses up to four anonymous GitHub
+requests. Partial history is labeled and small cohorts get neutral points.
+Run the parity test with the experimental ranking tests above.

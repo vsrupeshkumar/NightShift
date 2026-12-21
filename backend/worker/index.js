@@ -261,6 +261,31 @@ export default {
   }
 };
 
+// Browser equivalent of experiments/attention/priority.rt. REST exposes pending
+// requests but no aggregate reviewDecision, so only explicit requests count.
+export function rankPulls(open, history, now) {
+  const hour = 3600000;
+  return open.map(pr => {
+    const age = Math.max(0, Math.floor((now - Date.parse(pr.created_at)) / hour));
+    let remaining = 0, sample = 0;
+    for (const peer of history) {
+      const created = Date.parse(peer.created_at);
+      if (peer.number === pr.number || !(now - created >= (age + 72) * hour)) continue;
+      const duration = peer.closed_at ? (Date.parse(peer.closed_at) - created) / hour : Infinity;
+      if (!(duration > age)) continue;
+      sample++;
+      if (duration > age + 72) remaining++;
+    }
+    const delay = sample >= 10 ? Math.floor(20 * remaining / sample) : 10;
+    const hours = Math.max(0, (now - Date.parse(pr.updated_at)) / hour) || 0;
+    const idle = hours >= 120 ? 25 : Math.floor(hours / 5);
+    const urgent = pr.labels?.some(l => /^(urgent|critical|p0|p1|priority: ?(high|critical))$/i.test(l.name)) ? 35 : 0;
+    const review = pr.requested_reviewers?.length || pr.requested_teams?.length ? 20 : 0;
+    const score = pr.draft ? 0 : delay + idle + urgent + review;
+    return {pr, score, remaining, sample, delay, idle, urgent, review};
+  }).sort((a,b) => Number(!!a.pr.draft) - Number(!!b.pr.draft) || b.score - a.score || a.pr.number - b.pr.number);
+}
+
 const page = `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>NightShift · Review desk</title>
 <style>
@@ -292,6 +317,9 @@ article a{font-weight:650}article button{margin-top:10px}.person{display:block;w
 #message:not(:empty){padding:12px;border-left:4px solid #b84c19}
 summary{cursor:pointer;font-weight:600;margin:12px 0}
 #teams[inert]{opacity:.75}#hint{margin-top:12px}
+.intel{background:#f7f3e8;border:1px solid #ccc3ac;border-radius:10px;padding:16px;margin:16px 0;overflow-wrap:anywhere}
+.intel article{background:transparent}.intel article strong{display:inline-block;padding:2px 8px;margin-right:10px;background:#ffe59c;border-radius:5px;font-variant-numeric:tabular-nums}
+.intel details{margin:12px 0;font-size:14px}.intel summary{cursor:pointer;font-weight:600}
 </style>
 <header><strong><i></i> NightShift</strong><div class="row"><span id="who"></span><a class="button" target="_top" id="login" href="/signin-with-chatgpt?return_to=/">Log in with ChatGPT</a><a id="logout" target="_top" hidden href="/signout-with-chatgpt?return_to=/">Sign out</a></div></header>
 <main><div class="eyebrow">GitHub / Review desk</div><h1 id="headline">Your review queue</h1>
@@ -301,6 +329,7 @@ summary{cursor:pointer;font-weight:600;margin:12px 0}
 <div class="spread"><h2>Public pull requests</h2><button id="publicRefresh">Refresh</button></div>
 <form id="lookup"><input aria-label="Public GitHub repository" id="publicRepo" value="vsrupeshkumar/NightShift" required maxlength="160"><button class="primary">Explore repository</button></form>
 <p id="publicStatus" class="note" role="status"></p>
+<div class="intel" hidden id="publicIntel"></div>
 <div id="publicList"></div>
 <p><a href="/signin-with-chatgpt?return_to=/" target="_top">Sign in to save reviews or join a team</a></p>
 </section>
@@ -327,6 +356,7 @@ summary{cursor:pointer;font-weight:600;margin:12px 0}
 <button id="leave">Leave team</button>
 <div class="row" id="projects"></div><p id="hint"></p>
 </section>
+<div class="intel" hidden id="teamIntel"></div>
 <div id="metrics" class="grid"></div>
 <div class="split">
 <section><h2>Shared reviews</h2>
@@ -343,6 +373,7 @@ summary{cursor:pointer;font-weight:600;margin:12px 0}
 <div id="board" hidden>
 <section><div class="spread"><h2 id="progress"></h2><button id="refresh">Refresh GitHub</button></div>
 <progress id="bar" aria-label="Review progress"></progress><p id="summary"></p>
+<div class="intel" hidden id="deskIntel"></div>
 <div class="grid"><button id="oldest" type="button">A · Oldest first<span></span></button><button id="latest" type="button">B · Recently updated<span></span></button></div>
 <div class="note">Both queues use the same pull requests. Changing the order keeps your progress.</div></section>
 <div class="split"><section><div class="spread"><h2 id="label">Pull requests</h2><select id="filter" aria-label="Filter pull requests"><option value="all">All states</option><option>open</option><option>draft</option><option>merged</option><option>closed</option></select></div>
@@ -352,6 +383,73 @@ summary{cursor:pointer;font-weight:600;margin:12px 0}
 </main><script>
 const $=id=>document.getElementById(id);
 function node(tag,label){const n=document.createElement(tag);n.textContent=label;return n}
+${rankPulls.toString()}
+function intelligence(id,repo){
+ const panel=$(id);
+ if(panel.dataset.repo===repo && repo)return;
+ panel.dataset.repo=repo||'';
+ panel.replaceChildren();panel.hidden=!repo;
+ if(!repo)return;
+ const head=node('div',''),title=node('strong','PR Intelligence'),run=node('button','Rank open PRs');
+ head.className='spread';title.className='eyebrow';run.type='button';
+ const status=node('div','Find the most urgent reviews across up to 100 open PRs in '+repo+'.');
+ status.setAttribute('role','status');status.className='note';
+ const results=node('div','');
+ head.append(title,run);panel.append(head,status,results);
+ run.onclick=async()=>{
+   run.disabled=true;results.replaceChildren();
+   status.textContent='Reading open pull requests from GitHub…';
+   async function get(query){
+     const r=await fetch('https://api.github.com/repos/'+repo+'/pulls?'+query,{credentials:'omit',signal:AbortSignal.timeout(18000)});
+     if(!r.ok)throw Error('GitHub unavailable');
+     const data=await r.json();
+     if(!Array.isArray(data))throw Error('Invalid response');
+     return data;
+   }
+   try{
+     const open=await get('state=open&sort=created&direction=desc&per_page=100');
+     if(!open.length){status.textContent=repo+' has no open pull requests.';return}
+     status.textContent='Comparing '+open.length+' pull requests with repository history…';
+     const peers=new Map();
+     let partial=false;
+     for(let page=1;page<=3;page++){
+       if(!panel.contains(run))return;
+       try{
+         const data=await get('state=all&sort=created&direction=desc&per_page=100&page='+page);
+         for(const q of data)peers.set(q.number,{number:q.number,created_at:q.created_at,closed_at:q.closed_at});
+         if(data.length<100)break;
+       }catch{partial=true;break}
+     }
+     const rows=rankPulls(open,[...peers.values()],Date.now());
+     status.textContent=repo+' · '+rows.length+' open including '+rows.filter(r=>r.pr.draft).length+' drafts · '+peers.size+' history records'+(partial?' (GitHub history incomplete)':'')+' · '+new Date().toLocaleTimeString();
+     const help=node('details','');
+     help.append(node('summary','How priority works'),node('p','Recent GitHub data only. Urgent labels add 35 points, pending reviewer or team requests 20, and time since the last update up to 25. The final 20 use the share of peers still open another 72 hours at this age. Only peers observed for the full window count. Below 10 peers we use 10 neutral points. This historical rate is an estimate. Drafts are unscored. NightShift checkmarks do not change GitHub priority.'));
+     results.append(help);
+     let limit=5;
+     const list=node('div',''),more=node('button','');
+     more.type='button';
+     function display(){
+       list.replaceChildren();
+       for(const {pr,score,sample,remaining,idle,review,urgent,delay} of rows.slice(0,limit)){
+         const article=node('article',''),link=node('a','#'+pr.number+' '+pr.title);
+         link.href='https://github.com/'+repo+'/pull/'+pr.number;link.target='_blank';link.rel='noopener noreferrer';
+         article.append(node('strong',pr.draft?'Draft':score+'/100'),link);
+         if(!pr.draft){
+           const why=node('div','Idle +'+idle+' · Review request +'+review+' · Urgency +'+urgent+' · Delay +'+delay);
+           why.className='note';
+           article.append(why,node('small',sample<10?'Insufficient history · '+sample+' eligible peers':remaining+' of '+sample+' peers ('+Math.round(100*remaining/sample)+'%) stayed open another 72 hours.'));
+         }
+         list.append(article);
+       }
+       more.hidden=rows.length<=5;
+       more.textContent=limit===5?'Show all '+rows.length:'Show top five';
+     }
+     more.onclick=()=>{limit=limit===5?rows.length:5;display()};
+     display();results.append(list,more);
+   }catch{status.textContent='Could not rank '+repo+'. Check public access or retry after GitHub rate limits reset.'}
+   finally{run.disabled=false;run.textContent='Recalculate'}
+ };
+}
 let started=false;
 function invitation(){
  const hash=new URLSearchParams(location.hash.slice(1));
@@ -410,6 +508,7 @@ async function load(action){
  }
  if(state?.repo!==next.repo){person='';$('filter').value='all'}
  state=next;
+ intelligence('deskIntel',state.repo);
  $('message').textContent='';$('login').hidden=true;$('logout').hidden=false;$('desk').hidden=false;
  $('who').textContent=state.name;$('headline').textContent=state.repo||'Choose your first repository';
  $('intro').textContent=state.repo?'Up to 50 recently updated pull requests. Your checkmarks are private.':'Start with NightShift or paste a public repository URL.';
@@ -537,6 +636,7 @@ function actionButton(label,fn){
 }
 function drawTeam(data){
  teamData=data;
+ intelligence('teamIntel',data.repo);
  const {me,team,members,projects,repo,rows=[]}=data;
  $('syncState').textContent=repo?'Team loaded':'';
  const owner=me.role==='owner';
@@ -624,6 +724,7 @@ $('shareInvite').onclick=async()=>{
 $('revoke').onclick=()=>runTeam(async()=>{await api({action:'revoke',team:teamData.team});$('ticket').hidden=true;$('token').value='';$('hint').textContent='Open invitations revoked.'});
 $('leave').onclick=()=>runTeam(async()=>{if(confirm('Leave this team and clear your assignments?')){await api({action:'leave',team:teamData.team});await directory()}});
 function signedOut(){
+ intelligence('deskIntel');intelligence('teamIntel');
  state=null;teamData=null;started=false;
  $('token').value='';$('ticket').hidden=true;$('teamBoard').hidden=true;$('board').hidden=true;
  for(const id of ['tasks','queue','people','roster','teamSelect','projects','metrics'])$(id).replaceChildren();
@@ -674,6 +775,7 @@ setInterval(syncTeam,12000);
 document.addEventListener('visibilitychange',syncTeam);
 let publicRequest=0;
 async function publicLookup(){
+ intelligence('publicIntel');
  const serial=++publicRequest;
  const input=$('publicRepo').value.trim();
  const repo=input.replace(/^https:[/][/]github[.]com[/]/i,'').replace(/[/]$/,'').replace(/[.]git$/i,'').toLowerCase();
@@ -707,6 +809,7 @@ async function publicLookup(){
  }catch(error){if(serial===publicRequest)status.textContent=error.message}
 }
 function displayPublic(repo,rows,stamp){
+   intelligence('publicIntel',repo);
    const status=$('publicStatus'),list=$('publicList');
    list.replaceChildren();
    status.textContent=repo+' · '+rows.length+' recent pull requests · '+rows.filter(r=>r.status==='open').length+' open · '+rows.filter(r=>r.status==='merged').length+' merged'+stamp;
