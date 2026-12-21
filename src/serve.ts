@@ -74,6 +74,8 @@ export interface ItemView {
   readonly statusText: string;
   readonly attempts: number;
   readonly risk: number;
+  readonly file: string;
+  readonly line: number | null;
   readonly attemptSeconds: readonly (number | null)[];
   readonly note: string;
   /** A pull request, with its link; or the local branch the fix is on, in publish mode local. */
@@ -195,6 +197,8 @@ function itemView(item: NightItem, paths: NightPaths): ItemView {
     statusText: statusWord(item.status),
     attempts: item.attempts.length,
     risk: item.risk,
+    file: item.issue.path,
+    line: item.issue.line,
     attemptSeconds: item.attempts.map((attempt) => attempt.outcome?.tirion.seconds ?? null),
     note: item.note,
     pr: prView(item.pr),
@@ -310,7 +314,7 @@ function loadAssets(): Assets {
   const read = (name: string) => readFileSync(join(ASSETS, name), "utf8");
   const fonts = loadFonts();
   const css = `${PALETTE}\n${fontFaces("served", fonts)}\n${read("app.css")}`;
-  return { page: read("index.html"), locked: read("locked.html"), js: read("app.js"), css, fonts };
+  return { page: read("index.html"), locked: read("locked.html"), js: read("app.js") + "\n" + read("ask.js"), css, fonts };
 }
 
 interface Context {

@@ -66,6 +66,7 @@ test("a person opens the link, leaves a Night Order, and watches the night throu
   await page.waitForSelector("#live.on");
   assert.match(await page.textContent("#subtitle"), /^patient · no night on record yet/);
 
+  assert.ok(await page.isDisabled("#ask-query"));
   await page.fill("#order-text", "Do it");
   await page.fill("#order-file", "vendor/legacy.js");
   await page.click("#order-submit");
@@ -109,6 +110,37 @@ test("a person opens the link, leaves a Night Order, and watches the night throu
   assert.match(await page.textContent("#orders li .state"), /^shipped \(night \S+, branch night-shift\/\S+\/order-1\)/);
   assert.equal(await page.$$eval("#orders button", (b: unknown[]) => b.length), 0, "an order the crew took on cannot be taken back");
 
+  const ask = async (question: string) => {
+    await page.fill("#ask-query", question);
+    await page.press("#ask-query", "Enter");
+    return page.textContent("#ask-title");
+  };
+  await page.click("#ask-prompts button:first-child");
+  assert.match(await page.textContent("#ask-title"), /4 of 5 ready/);
+  assert.equal(await page.locator("#ask-sources li").count(), 5);
+  assert.match(await ask("What failed?"), /1 item needing attention/);
+  assert.match(await page.textContent("#ask-sources"), /S2486/);
+  await page.click("#ask-sources button");
+  assert.equal(await page.inputValue("#order-file"), "src/settings.js");
+  assert.equal(await page.inputValue("#order-line"), "9");
+  assert.match(await page.inputValue("#order-text"), /S2486/);
+  await page.fill("#order-text", "Keep this draft");
+  await page.click("#ask-sources button");
+  assert.equal(await page.inputValue("#order-text"), "Keep this draft");
+  assert.equal(await page.locator("#orders li").count(), 1);
+  assert.match(await ask("Why was settings.js rejected?"), /1 matching item/);
+  assert.match(await page.getAttribute("#ask-sources a", "href"), /^\/receipts\//);
+  assert.match(await ask("What was skipped?"), /3 skipped items/);
+  assert.match(await ask("Show me revenue forecasts"), /No matching evidence/);
+  assert.match(await ask("Which fixes needed retries?"), /1 ready fix after multiple attempts/);
+  assert.equal(await page.getAttribute("#ask-jump", "href"), "#replay");
+  const answerFile = page.waitForEvent("download");
+  await page.click("#ask-save");
+  const answer = readFileSync(await (await answerFile).path(), "utf8");
+  assert.match(answer, /DEMO/);
+  assert.match(answer, /Which fixes needed retries/);
+  assert.doesNotMatch(answer, /night-shift-token/);
+  if (shots) await page.locator("#ask").screenshot({ path: join(shots, "ask.png") });
   await page.waitForSelector("#replay");
   assert.match(await page.textContent("#replay-a"), /4 ready/);
   assert.match(await page.textContent("#replay-summary"), /ready fix.*lost/);
@@ -134,6 +166,13 @@ test("a person opens the link, leaves a Night Order, and watches the night throu
   await page.click("#replay-reset");
   assert.match(await page.textContent("#replay-summary"), /same attempt count/);
   await page.setViewportSize({ width: 375, height: 812 });
+  assert.ok(await page.locator("#ask").evaluate((panel: any) => panel.scrollWidth <= panel.clientWidth));
+  if (shots) {
+    await page.setViewportSize({ width: 375, height: 1200 });
+    await page.locator("#ask").evaluate((panel: any) => panel.scrollIntoView({ block: "start" }));
+    await page.locator("#ask").screenshot({ path: join(shots, "ask-mobile.png") });
+    await page.setViewportSize({ width: 375, height: 812 });
+  }
   if (shots) await page.locator("#replay").screenshot({ path: join(shots, "comparison-mobile.png") });
   assert.ok(await page.locator("#replay").evaluate((panel: any) => panel.scrollWidth <= panel.clientWidth));
   await page.setViewportSize({ width: 1280, height: 900 });

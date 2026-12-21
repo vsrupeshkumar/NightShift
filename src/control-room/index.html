@@ -39,6 +39,32 @@
     <li data-phase="done"><b>Done</b><span>The report is ready</span></li>
   </ol>
   <section class="kpis" id="kpis" aria-label="The night at a glance"></section>
+  <section class="panel ask" aria-labelledby="ask-heading" id="ask">
+    <div class="ask-head">
+      <h2 id="ask-heading">Ask NightShift</h2>
+      <span id="ask-mode">Local search</span>
+    </div>
+    <form id="ask-form" role="search">
+      <input type="search" id="ask-query" aria-label="Ask about this shift" maxlength="180" autocomplete="off" placeholder="Ask about failures, retries or a file">
+      <button class="primary" type="submit">Ask</button>
+    </form>
+    <div id="ask-prompts" role="group" aria-label="Suggested questions">
+      <button class="quiet" type="button">What happened?</button>
+      <button class="quiet" type="button">What needs attention?</button>
+      <button class="quiet" type="button">Which fixes needed retries?</button>
+      <button class="quiet" type="button">What was skipped?</button>
+      <button class="quiet" type="button">What's ready?</button>
+    </div>
+    <div id="ask-answer" hidden>
+      <h3 id="ask-title" role="status"></h3>
+      <p id="ask-detail"></p>
+      <ul id="ask-sources"></ul>
+      <div class="ask-head">
+        <a id="ask-jump" href="#work">View work</a>
+        <button id="ask-save" type="button" class="quiet">Save answer ↓</button>
+      </div>
+    </div>
+  </section>
   <section class="panel replay" id="replay" aria-labelledby="replay-title" hidden>
     <div class="replay-head">
       <div><strong class="replay-tag" id="replay-tag"></strong>

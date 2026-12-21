@@ -419,6 +419,7 @@ function setupReplay(night) {
 function render(state) {
   renderHeader(state);
   renderKpis(state);
+  updateAsk(state);
   const night = state.night;
   if (changed("replay", night && [night.id, night.phase, night.items])) setupReplay(night);
   if (changed("work", night && { items: night.items, plan: night.plan })) renderWork(night);

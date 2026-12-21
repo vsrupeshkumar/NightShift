@@ -120,7 +120,17 @@ Besides SonarQube issues, you can leave the crew a small job in plain words, suc
 
 ## The control room
 
-**Compare shift policies.** Run `npm run demo -- --serve`, open the private link and wait for the shift to finish. The A/B replay panel compares the recorded shift (A) with a one-attempt limit (B). Adjust risk points and attempts per item, or choose **Keep all ready fixes** to find the fewest recorded attempts that retain every ready result. Ties favor a lower budget and then a lower attempt limit. **Reset** restores the recorded work limits.
+### Ask NightShift
+
+Open the control room during or after a shift. Choose **What needs attention?** to inspect rejected changes, gate failures and errors. Open a receipt to see the evidence. **Draft follow-up** fills the Night Order form with the recorded file and line, leaving existing drafts untouched. Review the task before submitting it. The line may have moved since the run.
+
+Try **Which fixes needed retries?** to see the outcomes of repeated attempts, then compare retry limits on a completed shift. Search for a file name, branch or rule ID such as `S2486`. **Save answer** downloads a plain-text handoff with the project, night, timestamp and receipt names. Treat it as private.
+
+Questions are matched locally against the current shift using keywords and identifiers. The panel does not send prompts to a model or search other nights. Results refresh as the crew records changes.
+
+### Compare shift policies
+
+Run `npm run demo -- --serve`, open the private link and wait for the shift to finish. The A/B replay panel compares the recorded shift (A) with a one-attempt limit (B). Adjust risk points and attempts per item, or choose **Keep all ready fixes** to find the fewest recorded attempts that retain every ready result. Ties favor a lower budget and then a lower attempt limit. **Reset** restores the recorded work limits.
 
 The panel tries every integer budget from one through the risk used and every cap through the largest observed attempt count. It keeps the original dispatch order, skips items that no longer fit and counts a ready fix only when all its attempts fit. Large shifts keep manual comparison available when the full sweep would exceed 200,000 estimated item and attempt visits. **Save comparison** downloads the two policies, affected item labels and the sweep results as JSON. Treat the file as private.
 

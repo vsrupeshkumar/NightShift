@@ -238,3 +238,28 @@ textarea:focus, input:focus { border-color: var(--ink); outline: none; box-shado
   .variant { padding: 12px; }
   .variant strong { font-size: 32px; }
 }
+
+/* Ask NightShift */
+.ask-head, #ask-form, #ask-prompts { display: flex; align-items: center; gap: 10px; }
+.ask-head { justify-content: space-between; flex-wrap: wrap; }
+#ask-mode { color: var(--deep); font: 500 12px var(--mono); }
+#ask-form { margin: 10px 0 14px; }
+#ask-query { flex: 1; min-width: 0; font-size: 16px; }
+#ask-prompts { flex-wrap: wrap; gap: 6px; }
+.ask .quiet { min-height: 36px; }
+.ask .quiet:disabled { cursor: default; opacity: .65; }
+#ask-prompts [aria-pressed="true"] { background: var(--ink); color: var(--cream); }
+#ask-answer { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; overflow-wrap: anywhere; }
+#ask-answer h3 { font: 400 26px/1.1 var(--display); margin: 0; }
+#ask-detail { margin: 6px 0 12px; }
+#ask-sources { list-style: none; padding: 0; max-height: 320px; overflow: auto; margin: 0 0 12px; }
+#ask-sources li { border-left: 4px solid var(--deep); padding: 12px 16px; background: var(--beige); margin-bottom: 6px; }
+#ask-sources span { display: block; font: 500 13px/1.6 var(--mono); }
+#ask-sources p { margin: 4px 0; font-size: 14px; }
+#ask-sources a, #ask-jump { font-weight: 700; font-size: 14px; }
+@media (max-width: 520px) {
+  #ask-form .primary { padding: 12px; }
+  #ask-prompts .quiet { font-size: 12px; padding: 6px 9px; }
+}
+#ask-sources button { margin: 4px 0 4px 12px; }
+@media (max-width: 520px) { #ask-sources button { display: block; margin: 8px 0 0; } }
