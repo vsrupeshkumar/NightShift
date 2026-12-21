@@ -1,0 +1,77 @@
+{
+  "fetched": 1797871884866,
+  "rows": [
+    {
+      "number": 8,
+      "title": "Extend selective rollback to ten more languages and pair GitHub with …",
+      "author": "vsrupeshkumar",
+      "revision": "3f6a787af51c38d5838b95350d2ebd5e8778bc04",
+      "updated": "2026-12-21T08:52:49Z",
+      "created": "2026-12-21T08:52:37Z",
+      "status": "merged"
+    },
+    {
+      "number": 7,
+      "title": "Rehearse statement and function rollbacks across agent checkpoints",
+      "author": "vsrupeshkumar",
+      "revision": "c109cbc1c3f74f72452c8c06e7023a41106b9e01",
+      "updated": "2026-12-21T08:41:41Z",
+      "created": "2026-12-21T08:41:32Z",
+      "status": "merged"
+    },
+    {
+      "number": 6,
+      "title": "Compare selective rollback plans and bind one-time approvals to verif…",
+      "author": "vsrupeshkumar",
+      "revision": "e0148df3b3c94e319bad4d9b8806ae9fc88121f9",
+      "updated": "2026-12-21T08:31:46Z",
+      "created": "2026-12-21T08:31:21Z",
+      "status": "merged"
+    },
+    {
+      "number": 5,
+      "title": "Feature/stillgone recovery",
+      "author": "vsrupeshkumar",
+      "revision": "83e65b1c1fdb7d95d2658ca9b2f32e62f5acc105",
+      "updated": "2026-12-21T08:13:11Z",
+      "created": "2026-12-21T08:12:23Z",
+      "status": "merged"
+    },
+    {
+      "number": 4,
+      "title": "Feature/stillgone recovery",
+      "author": "vsrupeshkumar",
+      "revision": "fa9f527a62143d081c92d10c4e13d22d173d638f",
+      "updated": "2026-12-21T03:10:34Z",
+      "created": "2026-12-21T02:39:39Z",
+      "status": "merged"
+    },
+    {
+      "number": 1,
+      "title": "Bump @types/node from 22.20.8 to 26.6.12",
+      "author": "dependabot[bot]",
+      "revision": "11948a28e5b1204da6089d219de4d84619c4d713",
+      "updated": "2026-12-18T16:17:25Z",
+      "created": "2026-12-17T15:07:52Z",
+      "status": "merged"
+    },
+    {
+      "number": 3,
+      "title": "Control room and morning report in the first version's look",
+      "author": "vsrupeshkumar",
+      "revision": "7760f13fd2a1511f3b1f390623e53276479cdc36",
+      "updated": "2026-12-18T15:21:58Z",
+      "created": "2026-12-18T14:20:56Z",
+      "status": "merged"
+    },
+    {
+      "number": 2,
+      "title": "Offline-first Night Shift: SonarSource's rules on this machine, held fixes, sync, Night Orders and a control room",
+      "author": "vsrupeshkumar",
+      "revision": "84112b2f0b5b289e659f18fc1563fce15648b3d9",
+      "updated": "2026-12-18T02:17:00Z",
+      "created": "2026-12-17T15:49:02Z",
+      "status": "merged"
+    }
+  ]
+}
