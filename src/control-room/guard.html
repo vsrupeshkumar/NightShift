@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="night-shift-token" content="__TOKEN__">
+<meta name="color-scheme" content="dark">
+<title>StillGone · Guard</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/lab.css">
+<link rel="stylesheet" href="/guard.css">
+<script defer src="/guard.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+  <a class="logo" href="/recovery"><svg aria-hidden="true" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M8 6v17a6 6 0 0 0 6 6h11M26 28V11a6 6 0 0 0-6-6h-5M8 17h18"/><circle cx="8" cy="5" r="3.6"/><circle cx="26" cy="29" r="3.6"/></svg>StillGone</a>
+  <nav aria-label="Recovery views"><a href="/recovery">Recovery lab</a><a href="/recovery#salvage">Rescue</a><a href="/vault">Vault</a><a href="/guard" aria-current="page">Guard</a><a href="/recovery#room">Crew room</a></nav>
+  <span class="local"><i></i>Local only</span>
+</div></header>
+<main class="wrap">
+  <div class="intro">
+    <div><div class="eyebrow" id="mode">Workspace protection</div>
+      <h1>Undo <em>one agent’s edits.</em></h1>
+      <p>Choose changes to remove. Replay the rest in a separate checkout.</p>
+    </div>
+    <div class="actions"><button id="save" hidden>Save receipt</button>
+      <button class="primary" id="play" disabled><span aria-hidden="true"></span>Rehearse rollback</button>
+    </div>
+  </div>
+  <div class="ribbon" role="status" aria-live="polite" id="banner"><strong id="status">Reading timeline…</strong><span id="message"></span></div>
+  <div id="problem" hidden></div>
+  <section class="grid">
+    <aside>
+      <div class="heading"><h2>Timeline</h2><button id="refresh" disabled>Refresh</button></div>
+      <div class="filters"><label for="through">Replay through</label><select id="through"></select></div>
+      <div id="list"></div>
+      <p class="caption" id="footnote"></p>
+    </aside>
+    <article id="panel" class="panel">
+      <div class="heading"><h2>Replay plan</h2><span class="chip" id="tag">Preview only</span></div>
+      <div id="agents" class="actions"></div>
+      <div id="prompt"></div>
+      <div id="result" hidden>
+        <div id="metrics"></div>
+        <div id="conflicts"></div>
+        <div id="overrides"></div>
+        <div id="trace"></div>
+        <div class="trees" id="trees"></div>
+        <p class="caption" id="conclusion"></p>
+        <details><summary>Inspect the receipt</summary><pre id="raw"></pre></details>
+      </div>
+    </article>
+  </section>
+  <details id="guide"><summary>Protect your own workspace</summary>
+    <p>Use a trusted repository. Create a recovery key outside the project. For physical redundancy, add three independent storage directories with <code>--store</code> during setup.</p>
+    <pre>npm run vault -- keygen --key ../work.sgkey
+npm run guard -- init --repo ../app --include-history --key ../work.sgkey --state ../archive
+npm run guard -- watch --key ../work.sgkey --state ../archive</pre>
+    <p>Run the watcher in one terminal. Use <code>begin --agent NAME</code> and <code>end --agent NAME</code> from another with the same state and key. Give one writer exclusive access during each turn. Untracked drafts need explicit approval at setup.</p>
+  </details>
+  <footer><span>StillGone <b>/</b> Guard</span><span>The browser rehearses. Only the CLI exports a new checkout.</span></footer>
+</main>
+</body>
+</html>

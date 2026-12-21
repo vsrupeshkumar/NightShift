@@ -16,3 +16,6 @@ nightshift.config.json
 # StillGone vault keys and encrypted volumes
 *.sgkey
 *.sgv
+
+# Encrypted Guard timeline
+*.sgc

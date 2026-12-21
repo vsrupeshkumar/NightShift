@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { frameAt, partsFor, readCatalog } from "../src/guard/catalog.ts";
+import { sampleTimeline, settings } from "../src/guard/demo.ts";
+import { audit, checkpoint, extend, init, restoreFrame, watch } from "../src/guard/guard.ts";
+import { rollback } from "../src/guard/replay.ts";
+import { fixture } from "../src/recovery/experiment.ts";
+import { git, line } from "../src/recovery/git.ts";
+import { newKey } from "../src/vault/format.ts";
+import { tempDir } from "./helpers.ts";
+
+const at = (dir: string, path: string) => readFileSync(join(dir, path), "utf8");
+function setup(limit = 64) {
+  const root = tempDir("guard-"), repo = join(root, "workspace"), state = join(root, "timeline"), key = join(root, "user.sgkey");
+  newKey(key);
+  fixture(repo, 0);
+  init({ repo, state, key, limit, drafts: ["new.txt"] });
+  return { state, key, repo, root };
+}
+
+test("edit different lines in the same file, stop on overlap, keep a path or remove another checkpoint", () => {
+  const root = tempDir("replay-"), loc = sampleTimeline(root);
+  const before = git(loc.repo, ["status", "--porcelain=v1"]);
+  const to = join(root, "clean");
+  const r = rollback(loc, { drop: ["Claude"], through: 3, to });
+  assert.equal(r.status, "verified");
+  assert.deepEqual(r.shared, ["store.ini"]);
+  assert.equal(at(to, "store.ini"), settings(100, "INR"));
+  assert.equal(at(to, "price.txt"), "100\n");
+  assert.equal(at(to, "retired.txt"), "retired\n");
+  assert.match(at(to, "design.md"), /currency/);
+  assert.equal(line(to, "show", ":price.txt"), "100");
+  assert.equal(line(to, "remote"), "");
+  const blocked = join(root, "blocked");
+  const err = rollback(loc, { drop: ["Claude"], to: blocked });
+  assert.equal(err.status, "blocked");
+  assert.equal(err.conflicts[0]!.path, "price.txt");
+  assert.equal(err.conflicts[0]!.agent, "Reviewer");
+  assert.equal(existsSync(blocked), false);
+  const kept = join(root, "kept");
+  assert.equal(rollback(loc, { drop: ["Claude"], keep: ["price.txt"], to: kept }).status, "verified");
+  assert.equal(at(kept, "price.txt"), "140\n");
+  assert.equal(line(kept, "show", ":price.txt"), "120");
+  assert.equal(at(kept, "store.ini"), settings(100, "INR"));
+  assert.equal(rollback(loc, { skip: [2, 4] }).result?.signature, r.result?.signature);
+  assert.deepEqual(git(loc.repo, ["status", "--porcelain=v1"]), before);
+  assert.equal(at(loc.repo, "store.ini"), settings(120, "INR"));
+  assert.throws(() => rollback(loc, { drop: ["Codex"], to }), /new destination/);
+  assert.throws(() => rollback(loc, { skip: [1] }), /existing/);
+});
+
+test("guard polls real edits, attributes only bracketed work and keeps verifying after checkout loss", async () => {
+  const loc = setup();
+  const controller = new AbortController();
+  const events: string[] = [];
+  await watch(loc, { signal: controller.signal, every: 1, verifyEvery: 1, report: row => {
+    events.push(String(row.event));
+    if (row.event === "unchanged") writeFileSync(join(loc.repo, "price.txt"), "200");
+    if (row.event === "protected") rmSync(loc.repo, { recursive: true });
+    if (row.event === "verification" && events.includes("capture-error") || events.length > 10) controller.abort();
+  } });
+  assert.deepEqual(events.slice(0, 6), ["unchanged", "verification", "protected", "verification", "capture-error", "verification"]);
+  const book = readCatalog(loc);
+  assert.equal(book.frames.length, 2);
+  assert.equal(frameAt(book).agent, "unassigned");
+  assert.equal(book.issue, "Capture failed");
+  const parts = partsFor(book, frameAt(book));
+  rmSync(parts[0]!);
+  assert.equal(audit(loc, 2)[0]!.health.status, "degraded");
+  const to = join(loc.root, "restored");
+  assert.ok(restoreFrame(loc, to).exact);
+  assert.equal(at(to, "price.txt"), "200");
+  rmSync(parts[1]!);
+  assert.equal(audit(loc, 2)[0]!.health.status, "blocked");
+  const absent = join(loc.root, "absent");
+  assert.throws(() => restoreFrame(loc, absent), /surviving parts/);
+  assert.equal(existsSync(absent), false);
+  assert.equal(audit(loc, 1)[0]!.health.status, "healthy");
+});
+
+test("later staging and a linear commit cannot resurrect a removed working version", () => {
+  const loc = setup();
+  const head = line(loc.repo, "rev-parse", "HEAD");
+  checkpoint(loc, { begin: "Alpha" });
+  writeFileSync(join(loc.repo, "price.txt"), "secret change\n");
+  checkpoint(loc, { end: "Alpha" });
+  checkpoint(loc, { begin: "Beta" });
+  writeFileSync(join(loc.repo, "new.txt"), "new content");
+  git(loc.repo, ["add", "."]);
+  git(loc.repo, ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Commit both"]);
+  writeFileSync(join(loc.repo, "new.txt"), "staged");
+  git(loc.repo, ["add", "new.txt"]);
+  writeFileSync(join(loc.repo, "new.txt"), "working");
+  checkpoint(loc, { end: "Beta" });
+  const to = join(loc.root, "review");
+  const report = rollback(loc, { drop: ["Alpha"], to });
+  assert.equal(report.status, "verified");
+  assert.equal(report.commits.length, 1);
+  assert.equal(line(to, "rev-parse", "HEAD^"), head);
+  for (const rev of ["HEAD:price.txt", ":price.txt"]) assert.equal(line(to, "show", rev), "100");
+  assert.equal(at(to, "price.txt"), "100\n");
+  assert.equal(line(to, "show", "HEAD:new.txt"), "new content");
+  assert.equal(line(to, "show", ":new.txt"), "staged");
+  assert.equal(at(to, "new.txt"), "working");
+});
+
+test("baseline is immutable, earlier manual work stays separate, and a full timeline refuses new turns", () => {
+  const loc = setup(3);
+  writeFileSync(join(loc.repo, "price.txt"), "101");
+  checkpoint(loc, { begin: "Alice" });
+  assert.throws(() => checkpoint(loc, { begin: "Bob" }), /End/);
+  assert.throws(() => checkpoint(loc, { end: "Bob" }), /own/);
+  writeFileSync(join(loc.repo, "price.txt"), "102");
+  checkpoint(loc, { end: "Alice" });
+  assert.equal(checkpoint(loc).captured, false);
+  assert.deepEqual(readCatalog(loc).frames.map(x => x.agent), ["baseline", "unassigned", "Alice"]);
+  assert.throws(() => checkpoint(loc, { begin: "Bob" }), /full/);
+  assert.equal(readCatalog(loc).active, null);
+  const to = join(loc.root, "no-alice");
+  rollback(loc, { drop: ["Alice"], to });
+  assert.equal(at(to, "price.txt"), "101");
+  assert.throws(() => extend(loc, 2), /larger/);
+  assert.deepEqual(extend(loc, 4), { limit: 4, used: 3 });
+  assert.equal(checkpoint(loc, { begin: "Bob" }).active, "Bob");
+  checkpoint(loc, { end: "Bob" });
+  const other = join(loc.root, "other.sgkey");
+  newKey(other);
+  assert.throws(() => readCatalog({ ...loc, key: other }), /authenticate/);
+  const file = join(loc.state, "timeline.sgc");
+  const buf = readFileSync(file);
+  assert.equal(buf.includes(Buffer.from(loc.repo)), false);
+  buf[30] = buf[30]! ^ 1;
+  writeFileSync(file, buf);
+  assert.throws(() => readCatalog(loc), /authenticate/);
+});

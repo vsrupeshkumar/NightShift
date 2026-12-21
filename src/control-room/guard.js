@@ -1,0 +1,218 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const token = document.querySelector('meta[name="night-shift-token"]').content;
+const skip = new Set(), keep = new Set();
+let archive, proof, busy = false, through = 0;
+
+function el(tag, text, cls) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+
+function button(label, fn, pressed) {
+  const b = el("button", label);
+  b.disabled = busy;
+  b.onclick = fn;
+  if (pressed !== undefined) b.setAttribute("aria-pressed", String(pressed));
+  return b;
+}
+
+function banner(title, note, tone = "") {
+  $("status").textContent = title;
+  $("message").textContent = note;
+  $("banner").dataset.tone = tone;
+}
+
+async function api(query) {
+  const response = await fetch("/api/guard", query ? { method: "POST",
+    headers: { "Content-Type": "application/json", "X-Night-Shift-Token": token }, body: JSON.stringify(query) } : {});
+  if (!response.ok) throw new Error("Refresh the timeline and check the selected parts or key.");
+  return response.json();
+}
+
+function changed() {
+  proof = null;
+  keep.clear();
+  banner(skip.size ? "Plan changed" : "Choose a checkpoint", skip.size ?
+    "Rehearse again to verify this selection." : "Select an agent or an individual checkpoint to remove.", "wait");
+  render();
+}
+
+function timeline() {
+  const agents = new Map();
+  $("list").replaceChildren();
+  for (const frame of archive.frames) {
+    const { id, agent, health } = frame;
+    const removed = skip.has(id), ahead = id > through;
+    if (id > 1 && !ahead) {
+      if (!agents.has(agent)) agents.set(agent, []);
+      agents.get(agent).push(id);
+    }
+    const row = el("div", undefined, "entry" + (removed ? " removed" : ahead ? " excluded" : ""));
+    const meta = el("div");
+    const badge = el("span", health.status + " · " + health.intact.length + "/3 intact",
+      "mono " + (health.status === "healthy" ? "good" : "bad"));
+    badge.title = "Last restore check " + new Date(health.at).toLocaleString();
+    meta.append(el("strong", id === 1 ? "Baseline" : agent), badge);
+    if (!archive.synthetic) meta.append(el("span", new Date(frame.at).toLocaleString(), "mono"));
+    row.append(el("span", String(id).padStart(2,"0"), "dot"), meta);
+    if (id === 1 || ahead) row.append(el("span", ahead ? "Later" : "Fixed", "action-label"));
+    else {
+      const toggle = button(removed ? "Removed" : "Keep", () => {
+        if (removed) skip.delete(id); else skip.add(id);
+        changed();
+      }, removed);
+      toggle.setAttribute("aria-label", (removed ? "Restore" : "Remove") + " checkpoint " + id);
+      row.append(toggle);
+    }
+    $("list").append(row);
+  }
+  $("agents").replaceChildren();
+  if (agents.size) $("agents").append(el("span", "Remove all by", "mono"));
+  for (const [name, ids] of agents) {
+    const selected = ids.every(id => skip.has(id));
+    $("agents").append(button(name, () => {
+      for (const id of ids) { if (selected) skip.delete(id); else skip.add(id); }
+      changed();
+    }, selected));
+  }
+}
+
+function metric(label, value) {
+  const cell = el("div", undefined, "summary-cell");
+  cell.append(el("strong", value), el("span", label));
+  return cell;
+}
+
+function showResult() {
+  const clean = proof.status === "verified";
+  $("tag").textContent = clean ? "Verified in isolation" : "Stopped at #" + proof.conflicts[0].id;
+  $("tag").className = "chip " + (clean ? "good" : "bad");
+  $("metrics").replaceChildren(metric("Omitted steps", proof.removed.length),
+    metric("Shared paths", proof.shared.length), metric("Conflicts", proof.conflicts.length));
+  $("conflicts").replaceChildren();
+  for (const c of proof.conflicts.slice(0, 16)) {
+    const row = el("div", undefined, "alert");
+    row.append(el("strong", c.path + " · " + c.layer), el("p", c.agent + " · " + c.reason));
+    const choices = el("div", undefined, "actions");
+    if (c.layer !== "history") choices.append(button("Keep entire file", () => { keep.add(c.path); execute(); }),
+      button("Also remove #" + c.id, () => { skip.add(c.id); execute(); }));
+    row.append(choices);
+    $("conflicts").append(row);
+  }
+  $("overrides").replaceChildren(...[...keep].map(path => button("Keep all edits to " + path + " ×", () => {
+    keep.delete(path); execute();
+  })));
+  const files = new Map();
+  for (const d of proof.decisions) {
+    if (!files.has(d.path)) files.set(d.path, []);
+    files.get(d.path).push(d);
+  }
+  const names = { keep: "kept", same: "unchanged", override: "retained", promote: "carried over", merge: "merged", remove: "removed" };
+  $("trace").replaceChildren();
+  for (const [path, decisions] of files) {
+    const row = el("div", undefined, "action");
+    const left = el("div");
+    left.append(el("strong", path));
+    const steps = [...new Set(decisions.map(d => d.agent + " " + names[d.via]))];
+    left.append(el("span", steps.join("  ·  "), "sub"));
+    const layers = [...new Set(decisions.map(d => ({ work: "Working", index: "Staged", head: "Commit" })[d.layer]))];
+    const marker = decisions.some(d => d.via === "merge") ? "chip good" : "chip";
+    row.append(left, el("span", layers.join(" + "), marker));
+    $("trace").append(row);
+  }
+  if (Object.values(proof.counts).reduce((n,x) => n+x,0) > proof.decisions.length)
+    $("trace").append(el("p", "Showing the first 500 decisions."));
+  $("trees").hidden = !clean;
+  if (clean) {
+    const short = s => s.slice(0, 11);
+    $("trees").replaceChildren(el("span", "Staged tree"), el("code", short(proof.sourceTree) + " → " + short(proof.result.tree)),
+      el("span", proof.result.files + " files checked", "good"));
+  }
+  $("conclusion").textContent = clean ?
+    "HEAD, staged entries, files and drafts matched the replay plan. Review behavior and run your project tests before adopting it." :
+    "No checkout was exported. Keeping a whole file restores all turns for that path, including the removed agent’s work.";
+  $("raw").textContent = JSON.stringify(proof, null, 2);
+}
+
+function render() {
+  $("play").disabled = busy || !skip.size;
+  $("refresh").disabled = busy;
+  $("through").disabled = busy;
+  $("save").hidden = !proof;
+  $("result").hidden = !proof;
+  $("prompt").hidden = !!proof;
+  $("panel").setAttribute("aria-busy", String(busy));
+  $("prompt").textContent = busy ? "Verifying snapshots in a disposable Git repository…" :
+    archive?.frames.length === 1 ? "Waiting for the first change. Refresh after a checkpoint." :
+    "Select checkpoints on the timeline, then rehearse the change.";
+  if (archive) timeline();
+  if (proof) showResult();
+  else { $("tag").textContent = "Preview only"; $("tag").className = "chip"; }
+}
+
+function failed() {
+  banner("Rehearsal unavailable", "Refresh and check your timeline, key and storage. The original workspace was left alone.", "warn");
+}
+
+async function execute() {
+  if (busy || !skip.size) return;
+  busy = true;
+  proof = null;
+  banner("Replaying edits…", "Checking each checkpoint and the resulting Git state.", "wait");
+  render();
+  try {
+    proof = await api({ through, skip: [...skip], keep: [...keep] });
+    if (proof.status === "verified") banner("Rollback verified", "A fresh checkout matched the replay plan. Your original workspace is unchanged.");
+    else banner("Review required", "A later change depends on an edit you removed.", "warn");
+  } catch { failed(); }
+  finally { busy = false; render(); }
+}
+
+async function load() {
+  busy = true;
+  proof = null;
+  keep.clear();
+  skip.clear();
+  render();
+  banner("Reading timeline…", "Checking the local archive.", "wait");
+  try {
+    archive = await api();
+    $("mode").textContent = archive.synthetic ? "Guard / Simulated agent turns" : "Guard / Protected timeline";
+    through = archive.synthetic ? 3 : archive.frames.length;
+    $("through").replaceChildren(...archive.frames.map(f => new Option("#" + f.id + " · " + f.agent, String(f.id))));
+    $("through").value = String(through);
+    if (archive.synthetic) skip.add(2);
+    $("footnote").textContent = archive.synthetic ? "Try #4 to include the reviewer’s conflicting price edit. These are disposable local files." :
+      archive.frames.length + " / " + archive.limit + " snapshots · " + (archive.bytes / 1048576).toFixed(2) + " MiB · " +
+      (archive.active ? "Active turn " + archive.active : "No active turn") + ". Refresh to see watcher updates.";
+    const issues = [];
+    if (!archive.synthetic && archive.devices < 3) issues.push("Storage locations share a filesystem.");
+    if (archive.issue) issues.push(archive.issue + ". Latest edits may be unprotected.");
+    if (archive.frames.some(f => f.health.status !== "healthy")) issues.push("Some stored checkpoints need attention.");
+    $("problem").textContent = issues.join(" ");
+    $("problem").hidden = !issues.length;
+    banner("Timeline loaded", "Choose a checkpoint or agent to remove.", "wait");
+  } catch { failed(); }
+  finally { busy = false; render(); }
+  if (skip.size) execute();
+}
+
+$("through").onchange = () => {
+  through = Number($("through").value);
+  for (const id of skip) if (id > through) skip.delete(id);
+  changed();
+};
+$("play").onclick = execute;
+$("refresh").onclick = load;
+$("save").onclick = () => {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(proof, null, 2)], { type: "application/json" }));
+  const link = el("a");
+  link.href = url;
+  link.download = "stillgone-replay-" + through + ".json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+load();

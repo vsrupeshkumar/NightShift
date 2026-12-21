@@ -58,7 +58,7 @@ function selectedDrafts(repo: string, selected: string[]): string[] {
   return drafts;
 }
 
-export function scanFiles(repo: string, index: Entry[], drafts: string[], format: string) {
+export function scanFiles(repo: string, index: Entry[], drafts: string[], format: string, deltas = true) {
   const files: Entry[] = [];
   const work: Change[] = [];
   const extra: Change[] = [];
@@ -78,7 +78,7 @@ export function scanFiles(repo: string, index: Entry[], drafts: string[], format
     const oid = blobId(data, format);
     const mode = fileMode(file, entry.mode);
     files.push({ path, oid, mode });
-    if (oid !== entry.oid || mode !== entry.mode) {
+    if (deltas && (oid !== entry.oid || mode !== entry.mode)) {
       (entry.oid ? work : extra).push({ path, mode, data: data.toString("base64") });
     }
   }
@@ -121,17 +121,23 @@ export function artifactInfo(dir: string, name: Artifact) {
   return { sha256: digest(data), bytes: data.length };
 }
 
-/** Only HEAD's reachable history and the selected workspace layers. No stash, credentials or other refs are requested. */
-export function capture(source: string, output: string, selected: string[] = []): Contract {
+/** Same inventory for guard polling and full capture. No bundle or index writes. */
+export function inspect(source: string, selected: string[] = [], deltas = true) {
   const repo = realpathSync(source);
   const base = sourceIdentity(repo);
   const head = inventory(repo, "head");
   const index = inventory(repo, "index");
   const drafts = selectedDrafts(repo, selected);
-  const { files, work, extra } = scanFiles(repo, index, drafts, base.format);
+  const { files, work, extra } = scanFiles(repo, index, drafts, base.format, deltas);
   const present = new Set(files.map(f => f.path));
   const deleted = [...new Set([...head, ...index].map(e => e.path))].filter(p => !present.has(p)).sort();
   if (deleted.some(p => existsSync(join(repo, p)))) throw new Error("A deleted path was reused. Include its replacement as an approved draft or resolve the path conflict.");
+  return { repo, base, head, index, drafts, files, work, extra, deleted };
+}
+
+/** Only HEAD's reachable history and the selected workspace layers. No stash, credentials or other refs are requested. */
+export function capture(source: string, output: string, selected: string[] = []): Contract {
+  const { repo, base, head, index, drafts, files, work, extra, deleted } = inspect(source, selected);
   const tree = expectedTree(repo, index);
   const dir = newDirectory(output, repo);
   try {

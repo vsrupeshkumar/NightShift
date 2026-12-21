@@ -9,6 +9,8 @@
     "node": ">=22.18.0"
   },
   "scripts": {
+    "guard": "node src/cli.ts guard",
+    "drill:guard": "node scripts/guard-drill.ts",
     "drill:vault": "node scripts/vault-drill.ts",
     "vault": "node src/cli.ts vault",
     "salvage": "node src/cli.ts recovery lab --salvage",

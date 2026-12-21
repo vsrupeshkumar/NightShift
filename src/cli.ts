@@ -49,6 +49,7 @@ Commands
   demo       Run a whole night in about a minute with no keys: a SonarQube simulator and a scripted Tirion
              stand-in work on the example project in examples/patient.
   doctor     Check tools, tokens and access before a real night.
+  guard      Watch, verify and selectively replay agent edits (night-shift guard --help)
   vault      Protect and restore encrypted Git workspaces (night-shift vault --help)
   recovery   Open StillGone or verify a workspace recovery (night-shift recovery --help)
   serve      Open the control room: a page on this machine that follows the night as the crew works it and takes
@@ -426,8 +427,12 @@ async function serveCommand(values: Values): Promise<number> {
 }
 
 export async function main(argv: readonly string[]): Promise<number> {
-  if (argv[0] === "recovery" || argv[0] === "vault") {
+  if (argv[0] === "guard" || argv[0] === "recovery" || argv[0] === "vault") {
     try {
+      if (argv[0] === "guard") {
+        const { guard } = await import("./guard/cli.ts");
+        return await guard(argv.slice(1));
+      }
       if (argv[0] === "vault") {
         const { vault } = await import("./vault/cli.ts");
         return await vault(argv.slice(1));

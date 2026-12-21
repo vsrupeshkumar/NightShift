@@ -164,6 +164,17 @@ describe("the control room", () => {
     for (const path of ["/report", "/log", "/receipts/AZnsDemo01-a1.md"]) assert.equal((await call(room.port, path, { headers: signedIn })).status, 404, path);
   });
 
+  test("guard preview requires the local page and refuses destinations, commands and implicit path inputs", async () => {
+    const path = "/api/guard";
+    assert.equal((await call(room.port, path)).status, 401);
+    assert.equal((await call(room.port, "/guard")).status, 401);
+    const selection = { through: 3, skip: [2], keep: [] };
+    assert.equal((await post(path, selection, { ...signedIn, "Content-Type": "application/json" })).status, 403);
+    for (const extra of [{ to: "checkout" }, { key: "file" }, { test: ["git"] }, { skip: ["2"] }, { keep: [false] }]) {
+      assert.equal((await post(path, { ...selection, ...extra })).status, 400);
+    }
+  });
+
   test("vault reads need the room key and a rehearsal accepts only the scenario and roles", async () => {
     const path = "/api/vault";
     assert.equal((await call(room.port, path)).status, 401);
