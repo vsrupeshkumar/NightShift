@@ -164,6 +164,16 @@ describe("the control room", () => {
     for (const path of ["/report", "/log", "/receipts/AZnsDemo01-a1.md"]) assert.equal((await call(room.port, path, { headers: signedIn })).status, 404, path);
   });
 
+  test("vault reads need the room key and a rehearsal accepts only the scenario and roles", async () => {
+    const path = "/api/vault";
+    assert.equal((await call(room.port, path)).status, 401);
+    const action = { mask: 7, scenario: "clean" };
+    assert.equal((await post(path, action, { ...signedIn, "Content-Type": "application/json" })).status, 403);
+    assert.equal((await post(path, { ...action, to: "other" })).status, 400);
+    assert.equal((await post(path, { ...action, mask: 9 })).status, 400);
+    assert.equal((await post(path, { ...action, scenario: "restore" })).status, 400);
+  });
+
   test("the rescue lab accepts only source numbers chosen from its local configuration", async () => {
     const path = "/api/salvage";
     assert.equal((await call(room.port, path)).status, 401);

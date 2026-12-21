@@ -45,7 +45,7 @@ function sourceIdentity(repo: string) {
 }
 
 export function sensitiveFilename(p: string) {
-  return /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.netrc|id_rsa|id_ed25519|.*\.(?:key|pem|p12))$/i.test(p);
+  return /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.netrc|id_rsa|id_ed25519|.*\.(?:key|pem|p12|sgkey|sgv))$/i.test(p);
 }
 
 function selectedDrafts(repo: string, selected: string[]): string[] {

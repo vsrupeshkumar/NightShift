@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="night-shift-token" content="__TOKEN__">
+<meta name="color-scheme" content="dark">
+<title>StillGone · Vault</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/lab.css">
+<link rel="stylesheet" href="/vault.css">
+<script defer src="/vault.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+  <a class="logo" href="/recovery"><svg aria-hidden="true" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M8 6v17a6 6 0 0 0 6 6h11M26 28V11a6 6 0 0 0-6-6h-5M8 17h18"/><circle cx="8" cy="5" r="3.6"/><circle cx="26" cy="29" r="3.6"/></svg>StillGone</a>
+  <nav aria-label="Recovery views"><a href="/recovery">Recovery lab</a><a href="/recovery#salvage">Rescue</a><a href="/vault" aria-current="page">Vault</a><a href="/recovery#evidence">Evidence</a><a href="/recovery#room">Crew room</a></nav>
+  <span class="local"><i></i>Local only</span>
+</div></header>
+<main class="wrap">
+  <div class="intro"><div>
+    <div class="eyebrow" id="origin">Encrypted workspace recovery</div>
+    <h1>What survives <em>the loss?</em></h1>
+    <p id="story">Test whether the surviving parts can reconstruct the exact Git workspace.</p>
+  </div><div class="actions"><button id="receipt" hidden>Save receipt</button><button class="primary" id="run" disabled><span aria-hidden="true"></span> Rehearse restore</button></div></div>
+  <div class="ribbon" id="banner" role="status" aria-live="polite"><strong id="status">Connecting…</strong><span id="reason"></span></div>
+  <section class="columns">
+    <aside>
+      <div id="scenarios" hidden>
+        <h2>Loss scenario</h2>
+        <div id="choices" class="actions"></div>
+        <p id="scenarioText"></p>
+      </div>
+      <h2>Available parts</h2>
+      <div id="parts"></div>
+      <p class="caption">Toggle a part to simulate losing access. Only the selected roles count toward recovery.</p>
+    </aside>
+    <article class="panel" aria-busy="true" id="results">
+      <div id="pending">Preparing the local rehearsal…</div>
+      <div id="proof" hidden>
+        <div class="heading"><h2>Recovery by layer</h2><span class="mono" id="setId"></span></div>
+        <div id="facts"></div>
+        <div id="map"></div>
+        <div class="trees"><span>Git staging tree</span><code id="tree"></code><span id="verdict"></span></div>
+        <h3 id="next"></h3>
+        <p id="advice"></p>
+        <div id="plans" class="actions"></div>
+        <details><summary>Inspect the verification receipt</summary><pre id="raw"></pre></details>
+      </div>
+    </article>
+  </section>
+  <details id="guide"><summary>How to protect your own workspace</summary>
+  <p>Use a stable local repository, separate private key storage and three existing destinations. The CLI writes files. The browser only rehearses restores.</p>
+  <pre>npm run vault -- keygen --key ../private/team.sgkey
+npm run vault -- protect --repo ../app --include-history --key ../private/team.sgkey --store ../disk-a --store ../disk-b --store ../disk-c
+npm run vault -- lab --key ../private/team.sgkey --part PATH_A --part PATH_C</pre>
+  <p>Use the real part paths printed by protect. Keep an independent copy of the key. A lost key cannot be recovered by the service. Rehearsals use temporary plaintext on this machine.</p></details>
+  <footer><span>StillGone <b>/</b> Vault</span><span>Every block needs two valid pieces and your key.</span></footer>
+</main>
+</body></html>

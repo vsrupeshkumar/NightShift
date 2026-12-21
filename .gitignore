@@ -12,3 +12,7 @@ nightshift.config.json
 
 # Private StillGone recovery receipts and work directories
 .stillgone/
+
+# StillGone vault keys and encrypted volumes
+*.sgkey
+*.sgv

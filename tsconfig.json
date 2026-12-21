@@ -17,5 +17,5 @@
     "skipLibCheck": true,
     "resolveJsonModule": true
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "scripts/sample.ts", "scripts/git-baseline.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "scripts/sample.ts", "scripts/git-baseline.ts", "scripts/vault-drill.ts"]
 }
