@@ -36,7 +36,7 @@ before(async () => {
   for (const name of Object.keys(process.env)) if (/^(SONAR_|NIGHTSHIFT_|TIRION_|GITHUB_TOKEN$|GH_TOKEN$|SLACK_|DISCORD_)/.test(name)) delete process.env[name];
   demo = await prepareDemo({ seed: 7, baseDir: base, fixDelayMs: 700, analysisDelayMs: 1_200, order: false });
   room = await startControlRoom({ config: demo.config, port: 0 });
-  browser = await playwright().chromium.launch();
+  browser = await playwright().chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 });
 after(async () => {
   await browser?.close();

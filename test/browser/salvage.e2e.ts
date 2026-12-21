@@ -53,8 +53,8 @@ test("rehearse a minimum set, withdraw a crucial copy, inspect the blocked recei
 
 test("a selected damaged package gets its own private rehearsal without disclosing absolute paths", async () => {
   const rescue = new RescueLab(example(home), true);
-  const room = await startControlRoom({ config: defaultConfig(), labOnly: true, rescue, port: 0 });
   const browser = await createRequire(import.meta.url)("playwright").chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  const room = await startControlRoom({ config: defaultConfig(), labOnly: true, rescue, port: 0 });
   try {
     const page = await browser.newPage();
     await page.goto(room.url);

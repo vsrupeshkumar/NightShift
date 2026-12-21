@@ -1,5 +1,47 @@
 # StillGone · Night Shift
 
+**Remove one coding agent’s edits while keeping a later agent’s independent work.** StillGone Guard watches a local Git checkout, protects snapshots in Vault and rehearses restores. Label each agent’s turn, choose the changes to omit and inspect the result in a separate Git checkout. A conflicting edit stops the replay.
+
+![Guard rehearsing a selective rollback](docs/img/guard.png)
+
+### Try the three-agent example
+
+Use Git and Node 22.18 or newer.
+
+```sh
+npm ci
+npm run guard
+```
+
+Open the private link. The demo removes the first agent’s price edit and preserves the second agent’s currency edit in the same file. Select **#4** and rehearse to see a conflicting review. Run `npm run drill:guard` for the 59-file experiment.
+
+[Protect a real workspace](docs/guard.md) · [Mobile conflict view](docs/img/guard-mobile.png) · [Optional A/B tests](docs/guard.md#test-both-versions-before-export)
+
+Guard needs prior protection. Agent labels describe explicit editing windows with one writer at a time. The local watcher runs while its process is open. Credentials and historical AI sessions are outside the workflow.
+
+## Protect the whole workspace with Vault
+
+**Could you recover the exact work you staged if the laptop and Git host disappeared together?**
+
+StillGone Vault protects the Git history, staging area, later edits, deletions and selected drafts of a local workspace. It distributes an encrypted snapshot across three files. Keep the key separately. Any two intact parts can restore the workspace. Even three damaged parts can work when enough data survives at each offset.
+
+![The Vault lab reconstructing all seven blocks with zero completely intact parts](docs/img/vault.png)
+
+## Rehearse a total checkout loss
+
+Use Git and Node 22.18+.
+
+```sh
+npm ci
+npm run vault
+```
+
+Open the private link. **Scattered** shows a successful restore. Choose **Overlap** to lose the same block twice. Try the saved editor export to verify whether that exact file makes the difference. [Use real storage](docs/vault.md) · [Mobile view](docs/img/vault-mobile.png) · [Read the engineering evaluation](docs/vault-engineering.md).
+
+Protection must happen before a loss. The key is required. This local beta uses temporary plaintext during recovery. It has not had an independent security review.
+
+## Rescue an existing backup
+
 **Can you recover the exact change you staged after the checkout and part of the backup are gone?**
 
 StillGone rebuilds missing Git workspace layers from surviving copies you choose. A renamed draft can supply a staged version. An editor export can supply a later edit. Every repaired layer must match its original digest, and a fresh checkout must pass verification before a new package is saved.

@@ -18,6 +18,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { GuardLab, parseQuery } from "./guard/lab.ts";
+import { VaultLab } from "./vault/lab.ts";
+import type { Scenario } from "./vault/drill.ts";
 import { RescueLab } from "./recovery/rescue-lab.ts";
 import { RecoveryDesk } from "./recovery/desk.ts";
 import type { NightShiftConfig } from "./config.ts";
@@ -301,6 +304,10 @@ function loadAssets(): Assets {
 }
 
 interface Context {
+  readonly guard: GuardLab;
+  readonly guardFocus: boolean;
+  readonly vault: VaultLab;
+  readonly vaultFocus: boolean;
   readonly rescue: RescueLab;
   readonly desk: RecoveryDesk;
   readonly labOnly: boolean;
@@ -345,7 +352,7 @@ function home(req: IncomingMessage, ctx: Context, url: URL): Reply {
       status: 303,
       type: TEXT,
       body: "Signed in. On to the control room.\n",
-      headers: { Location: ctx.rescue.focus ? "/recovery#salvage" : ctx.labOnly ? "/recovery" : "/", "Set-Cookie": `${COOKIE}=${ctx.key}; HttpOnly; SameSite=Strict; Path=/` },
+      headers: { Location: ctx.guardFocus ? "/guard" : ctx.vaultFocus ? "/vault" : ctx.rescue.focus ? "/recovery#salvage" : ctx.labOnly ? "/recovery" : "/", "Set-Cookie": `${COOKIE}=${ctx.key}; HttpOnly; SameSite=Strict; Path=/` },
     };
   }
   if (!signedIn(req, ctx)) return locked(ctx, false);
@@ -483,7 +490,57 @@ async function rescue(req: IncomingMessage, ctx: Context): Promise<Reply> {
   }
 }
 
+async function vaultRequest(req: IncomingMessage, ctx: Context): Promise<Reply> {
+  const info = ctx.vault.info();
+  if (req.method === "GET") return json(200, info);
+  const refusal = writeRefusal(req, ctx);
+  if (refusal) return refusal;
+  const body = await bodyObject(req);
+  if ("reply" in body) return body.reply;
+  const { scenario, mask } = body.value;
+  if (Object.keys(body.value).length !== 2 || typeof scenario !== "string" || !info.scenarios.includes(scenario as Scenario) ||
+      typeof mask !== "number" || !Number.isInteger(mask) || mask < 0 || mask > 7) return json(400, { error: "Invalid scenario or role selection." });
+  try {
+    return json(200, await ctx.vault.run(scenario as Scenario, mask));
+  } catch {
+    return json(409, { error: "Unable to verify this set. Check the key, generation and distinct parts. Retry after any active rehearsal." });
+  }
+}
+
+async function guardRequest(req: IncomingMessage, ctx: Context): Promise<Reply> {
+  try {
+    if (req.method === "GET") return json(200, await ctx.guard.info());
+    const refusal = writeRefusal(req, ctx);
+    if (refusal) return refusal;
+    const body = await bodyObject(req);
+    if ("reply" in body) return body.reply;
+    const query = parseQuery(body.value);
+    if (!query) return json(400, { error: "Select checkpoints and paths from the timeline." });
+    return json(200, await ctx.guard.preview(query));
+  } catch {
+    return json(409, { error: "Cannot replay this selection. Check the archive and selection, then retry when idle." });
+  }
+}
+
 const ROUTES: readonly Route[] = [
+  { path: /^\/api\/guard$/, methods: ["GET", "POST"], access: "read", handle: guardRequest },
+  { path: /^\/guard$/, methods: READ, access: "read", handle: (_req, ctx) => ({
+    status: 200, type: HTML, headers: { "Content-Security-Policy": PAGE_CSP },
+    body: readFileSync(join(ASSETS, "guard.html"), "utf8").replace("__TOKEN__", ctx.token),
+  }) },
+  { path: /^\/guard\.(js|css)$/, methods: READ, access: "read", handle: (_req, _ctx, _url, m) => ({
+    status: 200, type: m[1] === "js" ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8",
+    body: readFileSync(join(ASSETS, "guard." + m[1]), "utf8"),
+  }) },
+  { path: /^\/api\/vault$/, methods: ["GET", "POST"], access: "read", handle: vaultRequest },
+  { path: /^\/vault$/, methods: READ, access: "read", handle: (_req, ctx) => ({
+    status: 200, type: HTML, headers: { "Content-Security-Policy": PAGE_CSP },
+    body: readFileSync(join(ASSETS, "vault.html"), "utf8").replace("__TOKEN__", ctx.token),
+  }) },
+  { path: /^\/vault\.(js|css)$/, methods: READ, access: "read", handle: (_req, _ctx, _url, m) => ({
+    status: 200, type: m[1] === "js" ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8",
+    body: readFileSync(join(ASSETS, "vault." + m[1]), "utf8"),
+  }) },
   { path: /^\/api\/salvage$/, methods: ["GET", "POST"], access: "read", handle: rescue },
   { path: /^\/recovery$/, methods: READ, access: "read", handle: (_req, ctx) => ({
     status: 200, type: HTML, headers: { "Content-Security-Policy": PAGE_CSP },
@@ -526,7 +583,7 @@ async function dispatch(req: IncomingMessage, ctx: Context): Promise<Reply> {
   // A page elsewhere that points its own name at 127.0.0.1 (DNS rebinding) still sends its own name as the Host.
   if (!ctx.hosts.has(req.headers.host ?? "")) return text(421, "This control room answers only at 127.0.0.1 and localhost, on its own port.");
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
-  if (ctx.labOnly && url.pathname.startsWith("/api/") && url.pathname !== "/api/recovery" && url.pathname !== "/api/salvage") return text(404, "Recovery lab only.");
+  if (ctx.labOnly && url.pathname.startsWith("/api/") && url.pathname !== "/api/recovery" && url.pathname !== "/api/salvage" && url.pathname !== "/api/vault" && url.pathname !== "/api/guard") return text(404, "Recovery lab only.");
   if (ctx.labOnly && /^\/(report|receipts|log)/.test(url.pathname)) return text(404, "Recovery lab only.");
   for (const route of ROUTES) {
     const match = route.path.exec(url.pathname);
@@ -559,6 +616,8 @@ export interface ControlRoom {
 }
 
 export interface ControlRoomOptions {
+  readonly guard?: GuardLab;
+  readonly vault?: VaultLab;
   readonly rescue?: RescueLab;
   readonly desk?: RecoveryDesk;
   readonly labOnly?: boolean;
@@ -575,6 +634,10 @@ export async function startControlRoom(options: ControlRoomOptions): Promise<Con
   let listed: { readonly at: number; readonly files: Promise<string[]> } | null = null;
   const ctx: Context = {
     config: options.config,
+    guard: options.guard ?? new GuardLab(),
+    guardFocus: !!options.guard,
+    vault: options.vault ?? new VaultLab(),
+    vaultFocus: !!options.vault,
     rescue: options.rescue ?? new RescueLab(),
     desk: options.desk ?? new RecoveryDesk(join(options.config.stateDir, "recovery")),
     labOnly: options.labOnly ?? false,
@@ -615,6 +678,8 @@ export async function startControlRoom(options: ControlRoomOptions): Promise<Con
     close: () =>
       new Promise<void>((resolve) => {
         ctx.desk.stop();
+        ctx.guard.close();
+        ctx.vault.close();
         server.close(() => resolve());
         // The page polls over keep-alive connections; closing waits for none of them.
         server.closeAllConnections();
