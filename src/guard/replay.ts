@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { capture, type Contract } from "../recovery/capture.ts";
-import { git, inventory, line, MAX_BYTES, regularFile, safePath, scratch } from "../recovery/git.ts";
+import { changedCaller, identify, project, validateTarget, type Target } from "./causal.ts";
+import { blobId, git, inventory, line, MAX_BYTES, regularFile, safePath, scratch } from "../recovery/git.ts";
 import { readPackage, restore, restoreHistory } from "../recovery/restore.ts";
 import { verify } from "../recovery/verify.ts";
 import { frameAt, readCatalog, type Catalog, type Frame, type Location } from "./catalog.ts";
@@ -11,7 +12,7 @@ import { assign, combine, entries, equal, planes, promotion, remember, type Laye
 
 export type Release = (candidate: string, publish: () => void) => void;
 export interface Selection {
-  release?: Release;
+  release?: Release; target?: Target;
   drop?: string[]; turns?: number[]; skip?: number[]; keep?: string[]; through?: number; to?: string; test?: string[];
 }
 type Conflict = { id: number; agent: string; path: string; layer: Plane | "history"; reason: string };
@@ -118,6 +119,12 @@ function replay(root: string, loc: Location, book: Catalog, request: Selection) 
       [...skip].some(n => !available.some(f => f.id === n))) throw new Error("Select an existing agent, turn or checkpoint after the baseline.");
   const removed = available.filter(f => drop.has(f.agent) || turns.has(f.turn) || skip.has(f.id)).map(f => f.id);
   if (!removed.length) throw new Error("Choose at least one agent, turn or checkpoint to remove.");
+  const { target } = request;
+  if (target) {
+    validateTarget(target);
+    if (removed.length !== 1 || keep.size) throw new Error("Select exactly one checkpoint and no file overrides for syntax replay.");
+  }
+  const slices = new Map<Plane, NonNullable<ReturnType<typeof identify>>>();
   const anchor = removed[0]! - 1;
   const out = request.to === undefined ? undefined : safeDestination(loc, book, request.to);
   let prev = load(root, loc, book, frameAt(book, anchor));
@@ -135,7 +142,9 @@ function replay(root: string, loc: Location, book: Catalog, request: Selection) 
   const commits: { id: number; head: string }[] = [];
   const affected = new Set<string>(), shared = new Set<string>();
   const counts: Record<string, number> = {};
-  const outcome = () => ({ through: end.id, anchor, removed, retained: available.filter(f => !removed.includes(f.id)).map(f => f.id),
+  const outcome = () => ({ through: end.id, anchor, removed: target ? [] : removed,
+    ...(target ? { partial: { id: removed[0], ...target, ranges: [...slices].map(([layer, c]) => ({ layer, line: c.line })) } } : {}),
+    retained: available.filter(f => target || !removed.includes(f.id)).map(f => f.id),
     keep: [...keep], decisions, counts, conflicts, commits, touched: affected.size, shared: [...shared], sourceTree: end.tree });
   const blocked = () => ({ ...outcome(), status: "blocked" as const, result: null });
 
@@ -156,10 +165,58 @@ function replay(root: string, loc: Location, book: Catalog, request: Selection) 
       for (const path of changed(prev.state[plane], point.state[plane])) {
         if (failed.has(path)) continue;
         const before = prev.state[plane].get(path), after = point.state[plane].get(path), current = cursor[plane].get(path);
-        if (discarded) affected.add(path);
+        if (discarded && !target) affected.add(path);
         else if (affected.has(path)) shared.add(path);
         let via = "remove";
-        if (!discarded || keep.has(path)) {
+        if (target && !discarded && after && path !== target.path && /\.[cm]?[jt]sx?$/i.test(path)) {
+          try {
+            if (changedCaller(target, path, before && content(prev, plane, path), content(point, plane, path))) {
+              throw new Error("A later source change may call " + target.symbol + ".");
+            }
+          } catch (e) {
+            conflicts.push({ id: frame.id, agent: frame.agent, path, layer: plane, reason: (e as Error).message });
+            failed.add(path);
+            continue;
+          }
+        }
+        if (target && path === target.path) {
+          try {
+            if (!before || !after || !current) throw new Error("File creation, deletion or rename needs whole-checkpoint review.");
+            const from = content(prev, plane, path), to = content(point, plane, path);
+            const promote = !discarded && promotion(plane, path, prev.state, cursor, point.state, output);
+            if (promote) {
+              if (promote.via === "conflict") throw new Error(promote.reason);
+              assign(output[plane], path, promote.value);
+              via = promote.via;
+              for (const src of planes) {
+                if (slices.has(src) && (equal(after, point.state[src].get(path)) || equal(after, prev.state[src].get(path)))) {
+                  slices.set(plane, slices.get(src)!);
+                  break;
+                }
+              }
+            } else {
+              const change = discarded ? identify(target, from, to) : slices.get(plane);
+              if (change) {
+                if (discarded && [...slices.values()].some(s => s.key !== change.key)) {
+                  throw new Error("The statement number selects different bindings across Git layers.");
+                }
+                const bytes = project(target, change, from, to, !discarded);
+                assign(output[plane], path, remember(model, { ...after, oid: blobId(bytes, base.format) }, bytes));
+                affected.add(path);
+                slices.set(plane, change);
+                via = discarded ? "syntax-undo" : "syntax-rebase";
+              } else {
+                if (!discarded && !equal(current, before)) throw new Error("Unresolved syntax provenance.");
+                assign(output[plane], path, remember(model, after, to));
+                via = "keep";
+              }
+            }
+          } catch (e) {
+            conflicts.push({ id: frame.id, agent: frame.agent, path, layer: plane, reason: (e as Error).message });
+            failed.add(path);
+            continue;
+          }
+        } else if (target || !discarded || keep.has(path)) {
           const result = promotion(plane, path, prev.state, cursor, point.state, output) ??
             combine(model, root, base.format, path, before, current, after, () => content(prev, plane, path), () => content(point, plane, path));
           if (result.via === "conflict") {
@@ -173,6 +230,9 @@ function replay(root: string, loc: Location, book: Catalog, request: Selection) 
         counts[via] = (counts[via] ?? 0) + 1;
         if (decisions.length < 500) decisions.push({ id: frame.id, agent: frame.agent, layer: plane, path, via });
       }
+    }
+    if (target && discarded && !slices.size && !conflicts.length) {
+      conflicts.push({ id: frame.id, agent: frame.agent, path: target.path, layer: "work", reason: "Selected syntax did not change in this checkpoint." });
     }
     if (conflicts.length) return blocked();
     if (next.head !== old.head) {

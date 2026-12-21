@@ -5,7 +5,7 @@ import { capture, inspect, sensitiveFilename, type Contract } from "../recovery/
 import { digest, git, inside, newDirectory, paths, safePath, scratch } from "../recovery/git.ts";
 import { restore } from "../recovery/restore.ts";
 import { decode } from "../vault/decode.ts";
-import { consume, validatePolicy, type Policy } from "./admission.ts";
+import { consume, validatePolicy, type AgentLimit, type Policy } from "./admission.ts";
 import { readKey } from "../vault/format.ts";
 import { protect } from "../vault/vault.ts";
 import { exclusive, frameAt, partsFor, readCatalog, save, view, type Catalog, type Frame, type Health, type Location } from "./catalog.ts";
@@ -95,23 +95,32 @@ function validateAgent(name: string) {
   if (!/^[A-Za-z][A-Za-z0-9_.-]{0,47}$/.test(name) || /^(baseline|unassigned)$/i.test(name)) throw new Error("Choose a short, distinct agent name.");
 }
 
-export function configure(loc: Location, agent: string, policy?: Policy | "blocked" | "off") {
+export function effectiveCapacity(rule: AgentLimit) {
+  if (rule.policy === "blocked") return 0;
+  const history = rule.outcomes ?? [];
+  const failures = history.filter(value => !value).length;
+  // Two successful prior observations soften cold start. One turn is always available after refill.
+  return Math.max(1, Math.floor(rule.policy.capacity * (history.length + 2 - failures) / (history.length + 2)));
+}
+
+export function configure(loc: Location, agent: string, policy?: Policy | "blocked" | "off", adaptive = false) {
   validateAgent(agent);
   return exclusive(loc, () => {
     const book = readCatalog(loc);
     const existing = book.limits?.find(rule => rule.agent === agent);
-    if (!policy) return existing ?? { agent, policy: "off" };
+    if (!policy) return existing?.outcomes ? { ...existing, effectiveCapacity: effectiveCapacity(existing) } : existing ?? { agent, policy: "off" };
+    if (adaptive && (typeof policy !== "object" || policy.kind !== "bucket")) throw new Error("Adaptive limits require a bucket.");
     if (typeof policy === "object") validatePolicy(policy);
-    if (JSON.stringify(existing?.policy) === JSON.stringify(policy)) return existing;
+    if (JSON.stringify(existing?.policy) === JSON.stringify(policy) && !!existing?.outcomes === adaptive) return existing;
     book.limits = (book.limits ?? []).filter(rule => rule.agent !== agent);
-    if (policy !== "off") book.limits.push({ agent, policy });
+    if (policy !== "off") book.limits.push({ agent, policy, ...(adaptive ? { outcomes: [] } : {}) });
     if (book.limits.length > 64) throw new Error("Too many agent policies.");
     save(loc, book);
-    return { agent, policy };
+    return { agent, policy, ...(adaptive ? { outcomes: [] } : {}) };
   });
 }
 
-export type Boundary = { begin: string } | { end: string } | undefined;
+export type Boundary = { begin: string } | { end: string; passed?: boolean } | undefined;
 export function checkpoint(loc: Location, change?: Boundary) {
   return exclusive(loc, () => {
     const book = readCatalog(loc);
@@ -122,7 +131,7 @@ export function checkpoint(loc: Location, change?: Boundary) {
       if (book.active) throw new Error("End the current agent turn first.");
       if (rule) {
         if (rule.policy === "blocked") throw new Error("This agent is blocked from starting turns.");
-        permit = consume(rule.policy, Date.now(), rule.state);
+        permit = consume({ ...rule.policy, capacity: effectiveCapacity(rule) }, Date.now(), rule.state);
         if (!permit.decision.allowed) {
           rule.state = permit.state;
           save(loc, book);
@@ -144,7 +153,16 @@ export function checkpoint(loc: Location, change?: Boundary) {
     }
     if (rule && permit) rule.state = permit.state;
     if (change && "begin" in change) { book.turn++; book.active = change.begin; }
-    if (change && "end" in change) book.active = null;
+    if (change && "end" in change) {
+      book.active = null;
+      const owner = book.limits?.find(r => r.agent === change.end);
+      if (owner?.outcomes && typeof change.passed === "boolean") {
+        owner.outcomes = [...owner.outcomes, change.passed].slice(-8);
+        if (owner.state && owner.policy !== "blocked") {
+          owner.state.credits = Math.min(owner.state.credits, effectiveCapacity(owner) * owner.policy.intervalMs);
+        }
+      }
+    }
     book.issue = null;
     book.observed = now();
     if (change || captured || hadIssue) save(loc, book);
@@ -160,8 +178,8 @@ export function safeDestination(loc: Location, book: Catalog, to: string) {
   return path;
 }
 
-export function openFrame(loc: Location, book: Catalog, frame: Frame, root: string) {
-  const proof = decode(root, partsFor(book, frame), readKey(loc.key));
+export function openFrame(loc: Location, book: Catalog, frame: Frame, root: string, mask = 7) {
+  const proof = decode(root, partsFor(book, frame), readKey(loc.key), mask);
   if (proof.generation !== frame.generation ||
       (proof.status === "verified" && (proof.tree !== frame.tree || proof.head !== frame.head))) {
     throw new Error("Storage does not match the recorded generation.");
@@ -221,6 +239,27 @@ export function audit(loc: Location, scope: "all" | "rotate" | number = "all") {
   return results;
 }
 
+// Omit one role logically. The three physical volumes remain untouched.
+export function resilience(loc: Location, id?: number) {
+  const book = readCatalog(loc);
+  const frame = id === undefined ? [...book.frames].sort((a, b) =>
+    (a.resilience?.at ?? "").localeCompare(b.resilience?.at ?? "") || b.id - a.id)[0]! : frameAt(book, id);
+  const scenarios = ["A", "B", "C"].map((missing, index) => {
+    try {
+      const proof = scratch(dir => openFrame(loc, book, frame, dir, 7 ^ (1 << index)));
+      return { missing, status: proof.status };
+    } catch { return { missing, status: "unavailable" }; }
+  });
+  const result = { at: now(), scenarios, survives: scenarios.every(s => s.status === "verified") };
+  exclusive(loc, () => {
+    const latest = readCatalog(loc), row = frameAt(latest, frame.id);
+    if (row.generation !== frame.generation) throw new Error("Checkpoint changed during rehearsal.");
+    if (!row.resilience || row.resilience.at <= result.at) row.resilience = result;
+    save(loc, latest);
+  });
+  return { id: frame.id, ...result };
+}
+
 export type Monitor = { every: number; verifyEvery: number; signal: AbortSignal; report: (event: Record<string, unknown>) => void };
 export async function watch(loc: Location, options: Monitor) {
   const { every, verifyEvery, signal, report } = options;
@@ -234,7 +273,13 @@ export async function watch(loc: Location, options: Monitor) {
     if (sample) report({ event: sample.captured ? "protected" : "unchanged", ...sample });
     // Check the archive even if the original has disappeared or is mid-merge.
     if (performance.now() >= due && !signal.aborted) {
-      try { report({ event: "verification", checks: audit(loc, "rotate") }); }
+      try {
+        const checks = audit(loc, "rotate");
+        let loss;
+        try { loss = resilience(loc); }
+        catch { loss = { error: "Loss rehearsal unavailable" }; }
+        report({ event: "verification", checks, resilience: loss });
+      }
       catch { report({ event: "verification-error" }); }
       due = performance.now() + verifyEvery * 1000;
     }

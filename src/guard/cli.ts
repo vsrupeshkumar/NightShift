@@ -23,7 +23,11 @@ const help = `StillGone Guard · run with npm run guard -- COMMAND [options]
   rollback --drop NAME | --turn N | --skip N  Remove an agent, turn or checkpoint
            [--through N] [--keep PATH] [--to NEW] [--test -- PROGRAM ARGS...]
   policy --agent NAME                         Show a turn limit or configure one with
-         --strategy window|bucket --capacity N --interval SECONDS, or blocked|off
+         --strategy window|bucket --capacity N --interval SECONDS [--adaptive for bucket], or blocked|off
+  slice --id N --path FILE --symbol NAME [--statement N] [--through N] [--to NEW] [--test -- PROGRAM ARGS...]
+  trials --id N --path FILE --symbol NAME [--statement N] --test -- PROGRAM ARGS...
+  resilience [--id N]                         Rehearse each single-volume loss
+  sync --to PACK                              Append checkpoints to a portable copy
   inbox                                       Recent health transitions on watched reviews
   compare --skip N [--budget 5]               Rank verified conflict resolutions
           [--prefer preserve-turns|remove-edits | --percent 50]
@@ -61,17 +65,20 @@ async function run(loc: Location, agent: string, args: string[]) {
   const executable = args[0]!;
   const cwd = readCatalog(loc).repo;
   await handoff(loc, { begin: agent });
+  let passed = false;
   try {
     const env = { ...process.env };
     delete env.STILLGONE_KEY;
     delete env.STILLGONE_STATE;
-    return await new Promise<number>((resolve, reject) => {
+    const exit = await new Promise<number>((resolve, reject) => {
       const child = spawn(executable, args.slice(1), { cwd, env, shell: false, stdio: "inherit" });
       child.once("error", reject);
       child.once("close", code => resolve(code ?? 1));
     });
+    passed = exit === 0;
+    return exit;
   } finally {
-    const result = await handoff(loc, { end: agent });
+    const result = await handoff(loc, { end: agent, passed });
     console.error(JSON.stringify({ event: "end", agent, ...result }));
   }
 }

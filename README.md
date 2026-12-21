@@ -4,6 +4,8 @@
 
 ![Guard rehearsing a selective rollback](docs/img/guard.png)
 
+**Undo just one statement.** [Compare statement, function and checkpoint rollback](docs/causal.md) on JavaScript and TypeScript, rehearse storage loss and update encrypted backups incrementally. Run `npm run drill:causal` after installing dependencies.
+
 ### Try the three-agent example
 
 Use Git and Node 22.18 or newer.

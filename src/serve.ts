@@ -518,7 +518,7 @@ async function guardRequest(req: IncomingMessage, ctx: Context, url: URL): Promi
     const query = parseQuery(body.value);
     if (!query) return json(400, { error: "Select checkpoints and paths from the timeline." });
     const preference = url.searchParams.get("compare") ?? undefined;
-    if (preference !== undefined && preference !== "preserve-turns" && preference !== "remove-edits") {
+    if (preference !== undefined && (query.target || (preference !== "preserve-turns" && preference !== "remove-edits"))) {
       return json(400, { error: "Choose a supported comparison." });
     }
     return json(200, await ctx.guard.preview(query, preference));

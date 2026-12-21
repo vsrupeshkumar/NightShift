@@ -39,6 +39,15 @@
     <article id="panel" class="panel">
       <div class="heading"><h2>Replay plan</h2><span class="chip" id="tag">Preview only</span></div>
       <div id="agents" class="actions"></div>
+      <div id="scope" hidden>
+        <label>Remove <select id="depth"><option value="all">Whole checkpoint</option><option value="function">One function</option><option value="statement">One statement</option></select></label>
+        <div id="syntax" hidden>
+          <label>JS or TS file<input id="source" placeholder="src/cart.ts" autocomplete="off"></label>
+          <label>Function or method<input id="symbol" placeholder="Cart.sum" autocomplete="off"></label>
+          <label id="ordinal">Statement number<input id="statement" type="number" min="1" step="1" value="1"></label>
+          <p class="caption">Select one checkpoint. Count direct statements inside the function from 1, after the edit. Ambiguous matches stop the replay.</p>
+        </div>
+      </div>
       <div id="prompt"></div>
       <div id="result" hidden>
         <div id="metrics"></div>

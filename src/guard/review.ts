@@ -4,13 +4,15 @@ import { inspect } from "../recovery/capture.ts";
 import { digest, git, paths } from "../recovery/git.ts";
 import { exclusive, frameAt, readCatalog, save, type Catalog, type Location } from "./catalog.ts";
 import { now, safeDestination, signature } from "./guard.ts";
+import { validateTarget, type Target } from "./causal.ts";
 import { normalize, type Plan } from "./options.ts";
 import { rollback } from "./replay.ts";
 
+type ReviewPlan = Plan & { target?: Target };
 type Phase = "open" | "approved" | "publishing" | "delivered" | "cancelled";
 type Event = { at: string; action: string; text?: string; reply?: number };
 type Review = {
-  code: string; request: string; generation: string; plan: Plan; revision: number; phase: Phase; watched: boolean;
+  code: string; request: string; generation: string; plan: ReviewPlan; revision: number; phase: Phase; watched: boolean;
   signature: string; tree: string; flags: string[]; expires?: number; destination?: string; events: Event[];
 };
 export interface Ledger { items: Review[]; notices?: { code: string; id: number; from: string; to: string; at: string }[] }
@@ -48,9 +50,14 @@ function existing(book: Catalog, plan: Plan, request: string) {
   return row && present(book, row);
 }
 
-export function openReview(loc: Location, input: Plan, request: string) {
+export function openReview(loc: Location, input: ReviewPlan, request: string) {
   if (!/^[\w.-]{1,64}$/.test(request)) throw new Error("Use a request ID of 1–64 letters, numbers, dots, underscores or dashes.");
-  const plan = normalize(input);
+  const plan: ReviewPlan = normalize(input);
+  if (input.target) {
+    validateTarget(input.target);
+    const { path, symbol, statement } = input.target;
+    plan.target = { path, symbol, statement };
+  }
   const book = readCatalog(loc);
   const cached = existing(book, plan, request);
   if (cached) return cached;
@@ -61,6 +68,7 @@ export function openReview(loc: Location, input: Plan, request: string) {
   if (signature === frameAt(book).signature) throw new Error("This plan leaves the workspace unchanged.");
   const generation = frameAt(book).generation;
   const flags: string[] = [];
+  if (plan.target) flags.push("Syntax projection needs behavior checks");
   if (proof.keep.length) flags.push("Whole-file exceptions");
   if (proof.shared.length) flags.push("Shared edits");
   if (proof.commits.length) flags.push("Rewritten history");
