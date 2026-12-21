@@ -66,3 +66,5 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run test:ui
+      - name: Review desk Chromium journeys
+        run: CHROMIUM_PATH="$(command -v google-chrome)" npm run test:browser

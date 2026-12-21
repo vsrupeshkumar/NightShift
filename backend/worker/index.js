@@ -313,7 +313,7 @@ summary{cursor:pointer;font-weight:600;margin:12px 0}
 <p class="note">Choose a name your teammates will see. Your personal reviews stay separate.</p>
 <label>Display name <input id="nickname" maxlength="32" placeholder="Your name"></label>
 <form id="create"><input id="title" maxlength="60" required placeholder="Team name" aria-label="Team name"><button class="primary">Create team</button></form>
-<form id="join"><input id="code" required maxlength="36" placeholder="Single-use invitation code" aria-label="Invitation code" autocomplete="off"><button>Join team</button></form>
+<form id="join"><input id="code" required maxlength="36" placeholder="Single-use invitation code" aria-label="Invitation code" autocomplete="off"><button>Join team</button><button type="button" id="dismiss">Clear invitation</button></form>
 </details>
 </section>
 <div id="teamBoard" hidden>
@@ -365,6 +365,30 @@ function invitation(){
  }catch{return code||""}
 }
 let inviteCode=invitation();
+function clearInvitation(){
+ inviteCode='';
+ $('code').value='';
+ try{sessionStorage.removeItem('join')}catch{}
+}
+$('dismiss').onclick=()=>{clearInvitation();$('message').textContent=''};
+function openInvitation(){
+ if(!inviteCode)return;
+ if(busy||teamBusy){setTimeout(openInvitation,100);return}
+ if($('modes').hidden){
+   $('intro').textContent='Invitation received. Sign in, choose a display name and confirm Join team.';
+   return;
+ }
+ if($('teams').hidden)mode(true);
+ $('onboard').open=true;
+ $('code').value=inviteCode;
+ $('nickname').focus();
+}
+// Navigating to a fragment on this page does not reload its script.
+globalThis.addEventListener?.('hashchange',()=>{
+ if(!location.hash.startsWith('#join='))return;
+ inviteCode=invitation();
+ openInvitation();
+});
 let state,person='',busy=false;
 async function load(action){
  if(busy)return;
@@ -375,7 +399,15 @@ async function load(action){
  $('public').hidden=true;$('modes').hidden=false;$('login').hidden=true;$('logout').hidden=false;
  $('desk').hidden=false;
  const next=await res.json();
- if(!res.ok){$('intro').textContent='Try another repository or open Teams.';throw Error(next.error);}
+ if(!res.ok){
+   if(!started && (inviteCode||memory.read('workspace')==='team')){
+     started=true;
+     mode(true);
+     return;
+   }
+   $('intro').textContent='Try another repository or open Teams.';
+   throw Error(next.error);
+ }
  if(state?.repo!==next.repo){person='';$('filter').value='all'}
  state=next;
  $('message').textContent='';$('login').hidden=true;$('logout').hidden=false;$('desk').hidden=false;
@@ -388,7 +420,7 @@ async function load(action){
    if(inviteCode||memory.read("workspace")==="team")mode(true);
  }
  }catch(error){$('message').textContent=error.message||'Could not load the workspace.'}
- finally{busy=false;$('modes').inert=false;$('desk').inert=false}
+ finally{busy=false;$('modes').inert=teamBusy;$('desk').inert=false}
 }
 function freshness(data){
  return data.fetched?' · GitHub as of '+new Date(data.fetched).toLocaleString()+(data.stale?' (last recorded data, live refresh unavailable)':''):'';
@@ -446,7 +478,6 @@ function mode(shared){
  $('headline').textContent=shared?'Team workspace':state?.repo||'Choose your first repository';
  $('intro').textContent=shared?'Claim a review, track your progress and hand work back to your team.':'Choose a public repository. Only you can see your personal reviews.';
  $('message').textContent='';
- $('ticket').hidden=true;$('token').value='';
  if(shared)runTeam(directory);
 }
 $('shared').onclick=()=>mode(true);
@@ -487,7 +518,8 @@ async function directory(preferred){
  }
 }
 async function chooseTeam(team){
- teamData=null;$('ticket').hidden=true;$('token').value='';$('teamBoard').hidden=true;
+ if(teamData?.team!==team){$('ticket').hidden=true;$('token').value=''}
+ teamData=null;$('teamBoard').hidden=true;
  $('scope').value='all';$('project').value='';
  const info=await api({action:'overview',team});
  memory.write('team',team);
@@ -574,7 +606,7 @@ $('sync').onclick=()=>runTeam(async()=>{
 for(const action of ['create','join'])$(action).onsubmit=e=>{
  e.preventDefault();runTeam(async()=>{
  const result=await api({action,nickname:$('nickname').value,title:$('title').value,code:$('code').value.trim()});
- if(action==='join'){inviteCode='';try{sessionStorage.removeItem('join')}catch{}}
+ if(action==='join')clearInvitation();
  $('title').value='';$('code').value='';await directory(result.team);
  });
 };
@@ -593,6 +625,8 @@ $('revoke').onclick=()=>runTeam(async()=>{await api({action:'revoke',team:teamDa
 $('leave').onclick=()=>runTeam(async()=>{if(confirm('Leave this team and clear your assignments?')){await api({action:'leave',team:teamData.team});await directory()}});
 function signedOut(){
  state=null;teamData=null;started=false;
+ $('token').value='';$('ticket').hidden=true;$('teamBoard').hidden=true;$('board').hidden=true;
+ for(const id of ['tasks','queue','people','roster','teamSelect','projects','metrics'])$(id).replaceChildren();
  $('public').hidden=false;publicLookup();
  for(const id of ['teams','desk','modes','logout'])$(id).hidden=true;
  $('who').textContent='';$('login').hidden=false;$('headline').textContent='Your review queue';
@@ -624,7 +658,11 @@ async function syncTeam(){
      });
      delete next.assignments;
    }
-   if(!repo && next.projects.length)await openProject(next.projects[0]);
+   if(!repo && next.projects.length){
+     const opened=await api({action:'board',team,repo:next.projects[0]});
+     if(teamData!==previous||teamBusy||$('teams').hidden)return;
+     lastGitHub=Date.now();drawTeam(opened);
+   }
    else if(JSON.stringify(previous)!==JSON.stringify(next))drawTeam(next);
    showSync();
  }catch(error){
@@ -660,16 +698,23 @@ async function publicLookup(){
    }
    if(!rows)rows=await direct();
    else if(stale){
-     try{rows=await direct();stamp=' · Updated directly from GitHub'}catch{/* Keep the timestamped feed. */}
+     if(serial!==publicRequest)return;
+     displayPublic(repo,rows,stamp);
+     try{rows=await direct();stamp=' · Updated directly from GitHub'}catch{return}
    }
    if(serial!==publicRequest)return;
+   displayPublic(repo,rows,stamp);
+ }catch(error){if(serial===publicRequest)status.textContent=error.message}
+}
+function displayPublic(repo,rows,stamp){
+   const status=$('publicStatus'),list=$('publicList');
+   list.replaceChildren();
    status.textContent=repo+' · '+rows.length+' recent pull requests · '+rows.filter(r=>r.status==='open').length+' open · '+rows.filter(r=>r.status==='merged').length+' merged'+stamp;
    for(const r of rows){
      const article=node('article',''),a=node('a','#'+r.number+' '+r.title);
      a.href='https://github.com/'+repo+'/pull/'+r.number;a.rel='noopener noreferrer';a.target='_blank';
      article.append(a,node('div','@'+r.author+' · '+r.status+' · '+r.updated.slice(0,10)));list.append(article);
    }
- }catch(error){if(serial===publicRequest)status.textContent=error.message}
 }
 $('lookup').onsubmit=e=>{e.preventDefault();publicLookup()};
 $('publicRefresh').onclick=publicLookup;
