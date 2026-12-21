@@ -69,3 +69,94 @@ test('private response headers and browser entry point',async()=>{
  assert.match(html,/Participants/);
  assert.equal((await worker.fetch(new Request(root+'/api/workspace'),{})).status,401);
 });
+
+import {teams} from './worker/index.js';
+function client(db,user,github=pull('sha1')) {
+ return async (body,expected=200)=>{
+  const request=new Request(root+'/api/teams',{method:body?'POST':'GET',
+    headers:{origin:root,'content-type':'application/json',...(user?{'oai-authenticated-user-id':user}:{})},body:JSON.stringify(body)});
+  const res=await teams(request,db,github);
+  const data=await res.json();
+  assert.equal(res.status,expected,JSON.stringify(data).slice(0,120));
+  return data;
+ };
+}
+test('invite redemption, membership boundaries, removal, revocation and expiry',async()=>{
+ const db=localDB(),a=client(db,'a'),b=client(db,'b'),c=client(db,'c');
+ await client(db,null)(undefined,401);
+ const {team}=await a({action:'create',title:'Night crew',nickname:'Alex'},201);
+ const join={action:'join',nickname:'Bea'};
+ const invite=()=>a({action:'invite',team});
+ const {code}=await invite();
+ await b({action:'overview',team},403);
+ await b({...join,code});
+ await c({...join,code,nickname:'Chris'},409);
+ const info=await b({action:'overview',team});
+ assert.equal(info.members.length,2);
+ assert.equal(info.me.nickname,'Bea');
+ assert.ok(!JSON.stringify(info).includes(code));
+ await b({action:'invite',team},403);
+ await b({action:'add',repo,team},403);
+ await a({action:'remove',team,member:info.me.member});
+ await b({action:'overview',team},403);
+ await c({...join,code},409);
+ const revoked=await invite();
+ await a({action:'revoke',team});
+ await b({...join,code:revoked.code},409);
+ const expired=await invite();
+ db.prepare('UPDATE team_invites SET expires=0 WHERE code=?').bind(expired.code).run();
+ await b({...join,code:expired.code},409);
+ assert.deepEqual((await b()).teams,[]);
+});
+async function exercise(db,github){
+ const a=client(db,'a',github),b=client(db,'b',github);
+ const {team}=await a({action:'create',title:'Review',nickname:'A'},201);
+ const {code}=await a({action:'invite',team});
+ await b({action:'join',nickname:'B',code});
+ const project={repo,team};
+ const board=await a({...project,action:'add'});
+ assert.equal(board.projects[0],repo);
+ const {number,revision}=board.rows[0];
+ const item={...project,number,revision};
+ const select=result=>result.rows.find(p=>p.number===number);
+ const claimed=await b({...item,action:'claim'});
+ await a({...item,action:'claim'},409);
+ await a({...item,action:'complete'},409);
+ await b({...item,action:'complete'});
+ const seen=select(await a({...project,action:'board'}));
+ assert.ok(seen.done);
+ assert.equal(seen.reviewer,claimed.me.member);
+ await b({...item,action:'reopen'});
+ await b({...item,action:'release'});
+ return {a,b,team,item,project};
+}
+test('two reviewers share a queue, retain exclusive claims and invalidate stale revisions',async()=>{
+ const db=localDB();
+ const {a,b,team,item,project}=await exercise(db,pull('sha1'));
+ await a({...item,action:'claim'});
+ const next=client(db,'b',pull('sha2'));
+ await next({...item,action:'claim'},409);
+ const data=await next({...project,action:'board'});
+ assert.ok(data.rows[0].changed);
+ assert.equal(data.rows[0].reviewer,null);
+ await next({...item,revision:'sha2',action:'claim'});
+ await b({action:'leave',team});
+ assert.equal((await next(undefined)).teams.length,0);
+ await a({...project,repo:'other/project',action:'board'},404);
+});
+test('live GitHub team workflow through two identities',{skip:!process.env.LIVE},async()=>{
+ const response=await fetch('https://api.github.com/repos/'+repo+'/pulls?state=all&per_page=50');
+ assert.ok(response.ok);
+ const data=await response.json();
+ await exercise(localDB(),async()=>Response.json(data));
+});
+
+test('public page loads with team controls, while team records require sign-in',async()=>{
+ const html=await (await worker.fetch(new Request(root),{})).text();
+ for(const id of ['shared','personal','teamSelect','invite','join','scope','roster','tasks'])assert.ok(html.includes('id="'+id+'"'));
+ const {Script}=await import('node:vm');
+ new Script(html.split('<script>')[1].split('</script>')[0]);
+ const res=await worker.fetch(new Request(root+'/api/teams'),{DB:localDB()});
+ assert.equal(res.status,401);
+ assert.match(res.headers.get('cache-control'),/no-store/);
+});

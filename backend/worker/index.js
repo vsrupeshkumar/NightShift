@@ -33,19 +33,13 @@ export async function workspace(request, db, requestGitHub = fetch) {
   const profile = { name: request.headers.get("oai-authenticated-user-email")?.split("@")[0] || "Reviewer" };
   if (!current && read) return reply(profile);
   const connect = body.action === "connect";
-  const repo = connect ? String(body.repo).trim().replace(/^https:\/\/github\.com\//i,"").replace(/\/$/,"").replace(/\.git$/i,"").toLowerCase() : current?.repo;
-  if (!repo || !repoPattern.test(repo) || /^\.+$/.test(repo.split("/")[1])) return fail("Enter a public GitHub repository as owner/name.");
+  const repo = connect ? normalizeRepo(body.repo) : current?.repo;
+  if (!repo) return fail("Enter a public GitHub repository as owner/name.");
   if (!read && !connect && body.repo !== repo) return fail("Repository changed. Refresh this tab.", 409);
   const variant = body.action === "variant" ? body.variant : current?.variant || "oldest";
   if (!["oldest","latest"].includes(variant)) return fail("Choose a valid queue.");
-  let rows;
-  try { rows = await pulls(repo, requestGitHub); }
-  catch { return fail("Could not reach GitHub. Try again shortly.", 502); }
-  if (typeof rows === "number") {
-    if (rows === 404) return fail("Repository unavailable. Check the name and public visibility.", 404);
-    if ([403,429].includes(rows)) return fail("GitHub limited requests. Please retry later.", 429);
-    return fail("GitHub is unavailable. Please retry.", 502);
-  }
+  const rows = await loadPulls(repo,requestGitHub);
+  if (rows instanceof Response) return rows;
   if (connect) {
     await db.prepare("INSERT INTO workspaces(viewer,repo,variant) VALUES(?,?,?) ON CONFLICT(viewer) DO UPDATE SET repo=excluded.repo").bind(viewer,repo,variant).run();
   } else if (body.action === "variant") {
@@ -69,9 +63,131 @@ export async function workspace(request, db, requestGitHub = fetch) {
   return reply({ ...profile, repo, variant, rows });
 }
 
+async function loadPulls(repo, requestGitHub) {
+  let rows;
+  try { rows = await pulls(repo, requestGitHub); }
+  catch { return fail("Could not reach GitHub. Try again shortly.", 502); }
+  if (typeof rows === "number") {
+    if (rows === 404) return fail("Repository unavailable. Check the name and public visibility.", 404);
+    if ([403,429].includes(rows)) return fail("GitHub limited requests. Please retry later.", 429);
+    return fail("GitHub is unavailable. Please retry.", 502);
+  }
+  return rows;
+}
+// Team IDs, membership IDs and the viewer identity are distinct. Only membership
+// IDs and user-chosen nicknames are shared in a team.
+export async function teams(request, db, github = fetch) {
+  const viewer = request.headers.get("oai-authenticated-user-id");
+  if (!viewer) return fail("Sign in to view your teams.", 401);
+  const url = new URL(request.url);
+  const sql = (query, ...args) => db.prepare(query).bind(...args);
+  const list = async (query, ...args) => (await sql(query, ...args).all()).results;
+  if (request.method === "GET") {
+    return reply({ teams: await list("SELECT team,title,nickname,role FROM team_members WHERE viewer=? ORDER BY title",viewer) });
+  }
+  if (request.method !== "POST" || request.headers.get("origin") !== url.origin ||
+      request.headers.get("content-type") !== "application/json") return fail("Invalid request.",403);
+  const body = await request.json().catch(()=>null);
+  if (!body || typeof body.action !== "string") return fail("Invalid request.");
+  const {action,team,code,number,revision} = body;
+  const valid = s => typeof s === "string" && /^[a-z0-9-]{36}$/.test(s);
+  const clean = (s,n) => typeof s === "string" && s.trim().length <= n && !/[\x00-\x1f]/.test(s) ? s.trim() : "";
+  if (action === "create" || action === "join") {
+    const nickname = clean(body.nickname,32);
+    if (!nickname) return fail("Choose a display name of up to 32 characters.");
+    if (action === "create") {
+      const title = clean(body.title,60);
+      if (!title) return fail("Choose a team name of up to 60 characters.");
+      const id = crypto.randomUUID();
+      await sql("INSERT INTO team_members VALUES(?,?,?,?,?,'owner',NULL)",id,title,crypto.randomUUID(),viewer,nickname).run();
+      return reply({team:id},201);
+    }
+    if (!valid(code)) return fail("Check your invitation code.");
+    // The unique invitation column makes redemption atomic, even in two tabs.
+    const joined = await sql(`INSERT OR IGNORE INTO team_members
+      SELECT i.team,m.title,?,?,?,'member',i.code FROM team_invites i
+      JOIN team_members m ON m.team=i.team AND m.role='owner'
+      WHERE i.code=? AND i.expires>? RETURNING team`,
+      crypto.randomUUID(),viewer,nickname,code,Date.now()).first();
+    return joined ? reply(joined) : fail("Invitation expired or used, or that name or account already belongs to this team.",409);
+  }
+  if (!valid(team)) return fail("Choose a team.");
+  const me = await sql("SELECT member,role,title,nickname FROM team_members WHERE team=? AND viewer=?",team,viewer).first();
+  if (!me) return fail("Team access required.",403);
+  const owner = me.role === "owner";
+  if (["invite","revoke","remove","add"].includes(action) && !owner) return fail("Only the team owner can do that.",403);
+  if (action === "invite") {
+    const token = crypto.randomUUID();
+    const expires = Date.now()+86400000;
+    await sql("INSERT INTO team_invites VALUES(?,?,?)",token,team,expires).run();
+    return reply({code:token,expires});
+  }
+  if (action === "revoke") {
+    await sql("DELETE FROM team_invites WHERE team=?",team).run();
+    return reply({ok:true});
+  }
+  if (action === "remove" || action === "leave") {
+    const target = action === "leave" ? me.member : body.member;
+    if (!valid(target)) return fail("Choose a member.");
+    // A redeemed link must never become usable again when its member leaves.
+    await sql("DELETE FROM team_invites WHERE team=? AND code IN (SELECT invitation FROM team_members WHERE team=? AND member=?)",team,team,target).run();
+    const removed = await sql("DELETE FROM team_members WHERE team=? AND member=? AND role='member' RETURNING member",team,target).first();
+    if (!removed) return fail("Cannot remove this member.",409);
+    await sql("DELETE FROM team_queue WHERE team=? AND reviewer=?",team,target).run();
+    return reply({ok:true});
+  }
+  const projects = (await list("SELECT repo FROM team_projects WHERE team=? ORDER BY repo",team)).map(p=>p.repo);
+  const members = await list("SELECT member,nickname,role FROM team_members WHERE team=? ORDER BY nickname",team);
+  const info = {team,me,projects,members};
+  if (action === "overview") return reply(info);
+  if (!["add","board","claim","release","complete","reopen"].includes(action)) return fail("Unknown action.");
+  const repo = normalizeRepo(body.repo);
+  if (!repo) return fail("Enter owner/repository or a GitHub repository URL.");
+  if (action !== "add" && !projects.includes(repo)) return fail("This project is not shared with the team.",404);
+  const rows = await loadPulls(repo,github);
+  if (rows instanceof Response) return rows;
+  if (action === "add") {
+    await sql("INSERT OR IGNORE INTO team_projects VALUES(?,?)",team,repo).run();
+    if (!projects.includes(repo)) projects.push(repo);
+  } else if (action !== "board") {
+    if (!rows.some(p=>p.number===number && p.revision===revision)) return fail("The pull request changed. Refresh this board.",409);
+    const key = [team,repo,number,revision,me.member];
+    let changed;
+    if (action === "claim") {
+      changed = await sql(`INSERT INTO team_queue VALUES(?,?,?,?,?,0)
+        ON CONFLICT(team,repo,number) DO UPDATE SET revision=excluded.revision,reviewer=excluded.reviewer,done=0
+        WHERE team_queue.revision<>excluded.revision RETURNING number`,...key).first();
+    } else {
+      const where = " WHERE team=? AND repo=? AND number=? AND revision=? AND reviewer=? AND done=? RETURNING number";
+      const update = action==="release" ? "DELETE FROM team_queue" : "UPDATE team_queue SET done=1-done";
+      changed = await sql(update+where,...key,action==="reopen"?1:0).first();
+    }
+    if (!changed) return fail("The assignment changed or belongs to another reviewer. Refresh this board.",409);
+  }
+  const saved = await list("SELECT number,revision,reviewer,done FROM team_queue WHERE team=? AND repo=?",team,repo);
+  const byNumber = new Map(saved.map(row=>[row.number,row]));
+  for (const item of rows) {
+    const record=byNumber.get(item.number);
+    item.changed=!!record && record.revision!==item.revision;
+    item.reviewer=record && !item.changed ? record.reviewer : null;
+    item.done=!!item.reviewer && !!record.done;
+  }
+  return reply({...info,repo,rows});
+}
+
+function normalizeRepo(value) {
+  if (typeof value !== "string") return null;
+  const repo = value.trim().replace(/^https:\/\/github\.com\//i,"").replace(/\/$/,"").replace(/\.git$/i,"").toLowerCase();
+  return repoPattern.test(repo) && !/^\.+$/.test(repo.split("/")[1]) ? repo : null;
+}
+
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
+    if (path === "/api/teams") {
+      try { return await teams(request,env.DB); }
+      catch { return fail("Could not load this team. Please retry.",500); }
+    }
     if (path === "/api/workspace") {
       try { return await workspace(request, env.DB); }
       catch { return fail("Could not load your workspace. Retry shortly.", 500); }
@@ -105,11 +221,53 @@ article a{font-weight:650}article button{margin-top:10px}.person{display:block;w
 .person[aria-pressed=true]{background:#ffe9a7}#message{color:#823014}#queue{max-height:780px;overflow:auto}
 [hidden]{display:none!important}form{margin-top:14px}.note{margin-top:12px}
 @media(max-width:740px){.split,.grid{grid-template-columns:1fr}.split aside{grid-row:1}section{padding:14px}article{padding:12px 0}#people{max-height:210px;overflow:auto}}
+#modes{margin:22px 0}button[aria-pressed=true]{background:#22201c;color:#fff}
+#projects,#owner,#ticket,#leave{margin-top:16px}#projects button,#teamName,select,#headline,#who{max-width:100%;overflow-wrap:anywhere}
+#metrics div{background:#26231f;color:white;border-radius:10px;padding:20px}
+#metrics strong{display:block;font:38px Georgia;color:#ffcc43}
+#tasks strong{display:block;margin-top:6px}#tasks button{margin-right:8px}
+#message{position:sticky;top:0;z-index:2;background:#f4efe4}
+#message:not(:empty){padding:12px;border-left:4px solid #b84c19}
+summary{cursor:pointer;font-weight:600;margin:12px 0}
+#teams[inert]{opacity:.75}#hint{margin-top:12px}
 </style>
 <header><strong><i></i> NightShift</strong><div class="row"><span id="who"></span><a class="button" target="_top" id="login" href="/signin-with-chatgpt?return_to=/">Log in with ChatGPT</a><a id="logout" target="_top" hidden href="/signout-with-chatgpt?return_to=/">Sign out</a></div></header>
 <main><div class="eyebrow">GitHub / Review desk</div><h1 id="headline">Your review queue</h1>
-<p id="intro">Sign in to track pull requests, compare priorities and pick up where you left off.</p>
-<div id="message" role="status"></div>
+<p id="intro">Sign in to create a team, share public repositories and track pull request reviews.</p>
+<div id="message" role="status" aria-live="polite"></div>
+<nav id="modes" hidden class="row" aria-label="Workspace">
+<button id="personal">Personal</button><button id="shared">Teams</button></nav>
+<div id="teams" hidden>
+<section>
+<div class="spread"><h2>My teams</h2><select id="teamSelect" aria-label="Current team"></select></div>
+<details id="onboard"><summary>Create a team or accept an invitation</summary>
+<p class="note">Choose a name your teammates will see. Your personal reviews stay separate.</p>
+<label>Display name <input id="nickname" maxlength="32" placeholder="Your name"></label>
+<form id="create"><input id="title" maxlength="60" required placeholder="Team name" aria-label="Team name"><button class="primary">Create team</button></form>
+<form id="join"><input id="code" required maxlength="36" placeholder="Single-use invitation code" aria-label="Invitation code" autocomplete="off"><button>Join team</button></form>
+</details>
+</section>
+<div id="teamBoard" hidden>
+<section>
+<div class="spread"><h2 id="teamName"></h2><button id="sync">Refresh team</button></div>
+<div id="owner">
+<div class="row"><button id="invite">Create invitation</button><button id="revoke">Revoke open invites</button></div>
+<div id="ticket" hidden><p>Share this code privately. One use, expires in 24 hours.</p><div class="row"><input aria-label="Your invitation" id="token" readonly><button id="copy">Copy code</button></div></div>
+<form id="add"><input id="project" placeholder="owner/repository" aria-label="Public repository to share" required><button class="primary">Add project</button></form>
+</div>
+<button id="leave">Leave team</button>
+<div class="row" id="projects"></div><p id="hint"></p>
+</section>
+<div id="metrics" class="grid"></div>
+<div class="split">
+<section><h2>Shared reviews</h2>
+<div class="row"><select id="scope" aria-label="Assignment filter"><option value="all">Everyone</option><option value="mine">My queue</option><option value="free">Unassigned</option><option value="done">Reviewed</option></select>
+<select id="sort" aria-label="Team queue order"><option value="oldest">A · Oldest first</option><option value="latest">B · Recently updated</option></select></div>
+<p class="note">Up to 50 recently updated PRs. New commits reopen work. Refresh for changes from teammates.</p>
+<div id="tasks"></div></section>
+<aside><section><h2>Team progress</h2><p class="note">Reviewed / claimed for this project</p><div id="roster"></div></section></aside>
+</div>
+</div></div>
 <div id="desk" hidden>
 <form id="connect"><input id="repo" aria-label="Public GitHub repository" placeholder="owner/repository" required maxlength="160"><button class="primary">Load repository</button></form>
 <p class="note">Public repositories only · Reviews are private checkmarks. No changes are sent to GitHub.</p>
@@ -128,21 +286,23 @@ function node(tag,label){const n=document.createElement(tag);n.textContent=label
 let state,person='',busy=false;
 async function load(action){
  if(busy)return;
- busy=true;$('message').textContent='Loading your workspace…';
+ busy=true;$('modes').inert=true;$('desk').inert=true;$('message').textContent='Loading your workspace…';
  try{
  const res=await fetch('/api/workspace',action?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(action)}:{});
- if(res.status===401){$('desk').hidden=true;$('login').hidden=false;$('logout').hidden=true;$('who').textContent='';$('headline').textContent='Your review queue';$('message').textContent='Sign in to continue.';return}
+ if(res.status===401){signedOut();$('message').textContent='';return}
+ $('modes').hidden=false;$('login').hidden=true;$('logout').hidden=false;
+ $('desk').hidden=false;
  const next=await res.json();
- if(!res.ok)throw Error(next.error);
+ if(!res.ok){$('intro').textContent='Try another repository or open Teams.';throw Error(next.error);}
  if(state?.repo!==next.repo){person='';$('filter').value='all'}
  state=next;
  $('message').textContent='';$('login').hidden=true;$('logout').hidden=false;$('desk').hidden=false;
  $('who').textContent=state.name;$('headline').textContent=state.repo||'Choose your first repository';
- $('intro').textContent=state.repo?'Your 50 most recently updated pull requests, at most.':'Start with NightShift or paste a public repository URL.';
+ $('intro').textContent=state.repo?'Up to 50 recently updated pull requests. Your checkmarks are private.':'Start with NightShift or paste a public repository URL.';
  $('repo').value=state.repo||'vsrupeshkumar/NightShift';$('board').hidden=!state.repo;
  if(state.repo)render();
  }catch(error){$('message').textContent=error.message||'Could not load the workspace.'}
- finally{busy=false}
+ finally{busy=false;$('modes').inert=false;$('desk').inert=false}
 }
 function render(){
  const rows=state.rows;
@@ -183,5 +343,150 @@ function render(){
 $('connect').onsubmit=e=>{e.preventDefault();load({action:'connect',repo:$('repo').value})};
 $('refresh').onclick=()=>load();$('filter').onchange=render;
 for(const variant of ['oldest','latest'])$(variant).onclick=()=>load({action:'variant',repo:state.repo,variant});
+let teamData,teamBusy=false;
+const memory={
+ read(key){try{return localStorage.getItem(key)}catch{return null}},
+ write(key,value){try{localStorage.setItem(key,value)}catch{}}
+};
+function mode(shared){
+ $('teams').hidden=!shared;$('desk').hidden=shared;
+ $('personal').setAttribute('aria-pressed',String(!shared));
+ $('shared').setAttribute('aria-pressed',String(shared));
+ $('headline').textContent=shared?'Team workspace':state?.repo||'Choose your first repository';
+ $('intro').textContent=shared?'Claim a review, track your progress and hand work back to your team.':'Choose a public repository. Only you can see your personal reviews.';
+ $('message').textContent='';
+ $('ticket').hidden=true;$('token').value='';
+ if(shared)runTeam(directory);
+}
+$('shared').onclick=()=>mode(true);
+$('personal').onclick=()=>mode(false);
+async function api(body){
+ const response=await fetch('/api/teams',body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+ if(response.status===401){signedOut();throw Error('Please sign in again.')}
+ const result=await response.json();
+ if(response.status===403){$('teamBoard').hidden=true;teamData=null;$('ticket').hidden=true;$('token').value='';$('onboard').open=true}
+ if(!response.ok)throw Error(result.error);
+ return result;
+}
+async function runTeam(fn){
+ if(teamBusy)return;
+ teamBusy=true;$('modes').inert=true;$('message').textContent='Updating team…';
+ $('teams').inert=true;
+ try{await fn();$('message').textContent=''}
+ catch(error){$('message').textContent=error.message;$('message').scrollIntoView({block:'nearest'})}
+ finally{teamBusy=false;$('modes').inert=false;$('teams').inert=false}
+}
+async function directory(preferred){
+ const {teams}=await api();
+ $('teamSelect').replaceChildren(...teams.map(t=>new Option(t.title+' · '+t.nickname,t.team)));
+ $('teamSelect').hidden=!teams.length;$('onboard').open=!teams.length;
+ $('teamBoard').hidden=true;
+ if(teams.length){
+ const selected=teams.find(t=>t.team===(preferred||memory.read('team')))||teams[0];
+ $('teamSelect').value=selected.team;
+ await chooseTeam(selected.team);
+ }
+}
+async function chooseTeam(team){
+ $('ticket').hidden=true;$('token').value='';$('teamBoard').hidden=true;
+ $('scope').value='all';$('project').value='';
+ const info=await api({action:'overview',team});
+ memory.write('team',team);
+ $('sort').value=memory.read('sort:'+team)==='latest'?'latest':'oldest';
+ drawTeam(info);
+ const repo=info.projects.find(p=>p===memory.read('repo:'+team))||info.projects[0];
+ if(repo)await openProject(repo);
+}
+async function openProject(repo,action='board'){
+ const result=await api({team:teamData.team,repo,action});
+ memory.write('repo:'+teamData.team,result.repo);drawTeam(result);
+}
+function actionButton(label,fn){
+ const button=node('button',label);button.type='button';button.onclick=()=>runTeam(fn);return button;
+}
+function drawTeam(data){
+ teamData=data;
+ const {me,team,members,projects,repo,rows=[]}=data;
+ const owner=me.role==='owner';
+ $('teamBoard').hidden=false;$('owner').hidden=!owner;$('leave').hidden=owner;
+ $('teamName').textContent=me.title+' · '+me.nickname;
+ $('projects').replaceChildren(...projects.map(name=>{
+ const button=actionButton(name,()=>openProject(name));
+ button.setAttribute('aria-pressed',String(name===repo));return button;
+ }));
+ $('hint').textContent=projects.length?(repo?'Viewing '+repo:'Choose a project to load reviews.'):(owner?'Add a public repository to start.':'The owner can add the first repository.');
+ const mine=rows.filter(r=>r.reviewer===me.member);
+ $('metrics').replaceChildren();
+ if(repo){
+ for(const [label,value] of [['Your open reviews',mine.filter(r=>!r.done).length],['Team reviewed',rows.filter(r=>r.done).length+' / '+rows.length]]){
+ const box=node('div','');box.append(node('span',label),node('strong',value));$('metrics').append(box);
+ }
+ }
+ $('roster').replaceChildren();
+ for(const m of members){
+ const assigned=rows.filter(r=>r.reviewer===m.member);
+ const done=assigned.filter(r=>r.done).length;
+ const card=node('article','');card.append(node('b',m.nickname+(m.member===me.member?' · You':'')),node('div',m.role+' · '+done+'/'+assigned.length));
+ const bar=node('progress','');bar.max=assigned.length||1;bar.value=done;card.append(bar);
+ if(owner&&m.role!=='owner')card.append(actionButton('Remove',async()=>{
+ if(confirm('Remove '+m.nickname+' and clear their assignments?')){
+ await api({action:'remove',team,member:m.member});await chooseTeam(team);
+ }
+ }));
+ $('roster').append(card);
+ }
+ drawQueue();
+}
+function drawQueue(){
+ const {team,repo,rows=[],members,me}=teamData;
+ const filter=$('scope').value;
+ const visible=rows.filter(r=>filter==='all'||(filter==='mine'&&r.reviewer===me.member)||(filter==='free'&&!r.reviewer)||(filter==='done'&&r.done));
+ visible.sort((a,b)=>Number(a.done)-Number(b.done)||($('sort').value==='oldest'?a.created.localeCompare(b.created):b.updated.localeCompare(a.updated)));
+ $('tasks').replaceChildren();
+ for(const r of visible){
+ const card=node('article',''),link=node('a','#'+r.number+' '+r.title);
+ link.href='https://github.com/'+repo+'/pull/'+r.number;link.target='_blank';link.rel='noopener noreferrer';
+ const reviewer=members.find(m=>m.member===r.reviewer);
+ const status=reviewer?(r.done?'Reviewed by ':'Claimed by ')+reviewer.nickname:r.changed?'New commit · Unassigned':'Unassigned';
+ card.append(link,node('div','@'+r.author+' · '+r.status+' · '+r.updated.slice(0,10)),node('strong',status));
+ function add(label,action){
+ card.append(actionButton(label,async()=>{
+ drawTeam(await api({team,repo,action,number:r.number,revision:r.revision}));
+ }));
+ }
+ if(!r.reviewer)add('Claim review','claim');
+ else if(r.reviewer===me.member){
+ if(r.done)add('Reopen','reopen');
+ else{add('Complete','complete');add('Release','release')}
+ }
+ $('tasks').append(card);
+ }
+ if(!visible.length)$('tasks').append(node('p',repo?'No matching reviews.':'Choose a shared project.'));
+}
+$('scope').onchange=drawQueue;
+$('sort').onchange=()=>{memory.write('sort:'+teamData.team,$('sort').value);drawQueue()};
+$('teamSelect').onchange=()=>runTeam(()=>chooseTeam($('teamSelect').value));
+$('sync').onclick=()=>runTeam(()=>directory(teamData.team));
+for(const action of ['create','join'])$(action).onsubmit=e=>{
+ e.preventDefault();runTeam(async()=>{
+ const result=await api({action,nickname:$('nickname').value,title:$('title').value,code:$('code').value.trim()});
+ $('title').value='';$('code').value='';await directory(result.team);
+ });
+};
+$('add').onsubmit=e=>{e.preventDefault();runTeam(async()=>{await openProject($('project').value,'add');$('project').value=''})};
+$('invite').onclick=()=>runTeam(async()=>{
+ const result=await api({action:'invite',team:teamData.team});
+ $('token').value=result.code;$('ticket').hidden=false;$('copy').textContent='Copy code';
+});
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('token').value);$('copy').textContent='Copied'}catch{$('token').select()}};
+$('revoke').onclick=()=>runTeam(async()=>{await api({action:'revoke',team:teamData.team});$('ticket').hidden=true;$('token').value='';$('hint').textContent='Open invitations revoked.'});
+$('leave').onclick=()=>runTeam(async()=>{if(confirm('Leave this team and clear your assignments?')){await api({action:'leave',team:teamData.team});await directory()}});
+function signedOut(){
+ state=null;teamData=null;
+ for(const id of ['teams','desk','modes','logout'])$(id).hidden=true;
+ $('who').textContent='';$('login').hidden=false;$('headline').textContent='Your review queue';
+ $('intro').textContent='Sign in to create teams, join with an invitation code and keep your personal reviews separate.';
+}
+
 load();
 </script></html>`;

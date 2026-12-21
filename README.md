@@ -1,8 +1,12 @@
 # StillGone · Night Shift
 
-[Log in to the private review desk](https://nightshift-repo-room.vishwajith-v-5307.chatgpt.site/) · [Explore the public demo](https://vsrupeshkumar.github.io/NightShift/demo/)
+[Open the NightShift review desk](https://nightshift-repo-room.vishwajith-v-5307.chatgpt.site/) · [Explore the public demo](https://vsrupeshkumar.github.io/NightShift/demo/)
 
-Track your personal review progress across public GitHub repositories. Filter by pull request author, compare oldest-first and recently updated queues, and revisit reviews when new commits arrive. The [backend guide](backend/README.md) covers authentication, storage, tests and local development.
+Sign in with ChatGPT and open **Teams**. Create a team, add a public GitHub project and generate a separate invitation code for each teammate. Codes expire after 24 hours and work once. To join, enter your display name and the code in **Create a team or accept an invitation**.
+
+Claim an unassigned review, complete it or release it back to the team. Refresh the team to see new assignments and updated PR revisions. The dashboard shows your open work, your team's completed reviews and each member's progress for the selected project. Only members see shared assignments.
+
+Use **Personal** to track your own review progress across public GitHub repositories. Filter by pull request author, compare oldest-first and recently updated queues, and revisit reviews when new commits arrive. The [backend guide](backend/README.md) covers authentication, storage, tests and local development.
 
 **Remove one coding agent’s edits while keeping a later agent’s independent work.** StillGone Guard watches a local Git checkout, protects snapshots in Vault and rehearses restores. Label each agent’s turn, choose the changes to omit and inspect the result in a separate Git checkout. A conflicting edit stops the replay.
 
