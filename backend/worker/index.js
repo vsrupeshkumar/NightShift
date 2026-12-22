@@ -320,16 +320,104 @@ summary{cursor:pointer;font-weight:600;margin:12px 0}
 .intel{background:#f7f3e8;border:1px solid #ccc3ac;border-radius:10px;padding:16px;margin:16px 0;overflow-wrap:anywhere}
 .intel article{background:transparent}.intel article strong{display:inline-block;padding:2px 8px;margin-right:10px;background:#ffe59c;border-radius:5px;font-variant-numeric:tabular-nums}
 .intel details{margin:12px 0;font-size:14px}.intel summary{cursor:pointer;font-weight:600}
+:root{color-scheme:dark;--gold:#ffcf64;--ink:#101528;--line:#303954;--soft:#adb9d4}
+body{background:#0b1020;color:#f2f5ff;font:15px/1.55 system-ui,sans-serif}
+main,header{max-width:1180px;padding:20px 4%}
+header{border-color:var(--line)}header strong{display:flex;align-items:center;gap:10px}
+i{background:var(--gold);border:0;box-shadow:inset -7px 3px #0b1020;transform:rotate(-18deg);width:25px;height:25px}
+h1,h2{font-family:inherit;font-weight:680;letter-spacing:-.04em}
+h1{font-size:clamp(34px,4.5vw,58px)}h2{font-size:23px}
+#sky{position:relative;isolation:isolate;padding:34px 30% 34px 32px;border-radius:22px;overflow:hidden;background:linear-gradient(118deg,#1c274a,#303d79 72%,#815f87);border:1px solid #424e76}
+#sky svg{position:absolute;right:0;bottom:0;height:100%;max-width:52%;z-index:-1}
+#intro{color:#dae2fa;margin:0;max-width:520px}
+.eyebrow{color:var(--gold);font:650 12px monospace;letter-spacing:.13em}
+section,.intel{background:#141c31;border:1px solid var(--line);border-radius:18px;padding:24px}
+article,.intel article{background:transparent;border-color:var(--line);padding:18px 4px;color:var(--soft);font-size:14px}
+article:hover{background:#1b2540}
+a{color:#b0caff}article a{color:#f0f4ff;text-decoration:none;font-size:16px}a:hover{text-decoration:underline;color:var(--gold)}
+a[target=_blank]:after,.primary:after,#up:after{
+ content:'';display:inline-block;width:18px;height:18px;vertical-align:middle;background:currentColor;margin-left:7px;
+ clip-path:polygon(0 44%,76% 44%,45% 13%,54% 5%,100% 50%,54% 95%,45% 87%,76% 56%,0 56%)}
+a[target=_blank]:after{transform:rotate(-45deg);color:#9db4ea;width:15px;height:15px}
+#up:after{transform:rotate(-90deg);margin:0}
+small,.note,#publicStatus{color:var(--soft)}
+input,select{background:#0c1326;border:1px solid #445171;color:white;border-radius:11px;min-height:46px}
+input::placeholder{color:#9baac8}
+button,button.primary,.button,.grid button,button[aria-pressed=true],.person[aria-pressed=true],.grid button[aria-pressed=true]{
+ --top:#394765;--base:#243150;--edge:#101628;--rim:#526184;
+ display:inline-block;position:relative;min-height:42px;max-width:100%;overflow-wrap:anywhere;cursor:pointer;color:white;
+ border:1px solid var(--rim);border-radius:12px;background:linear-gradient(var(--top),var(--base));text-decoration:none;
+ box-shadow:inset 0 1px 0 #ffffff35,0 4px 0 var(--edge),0 6px 9px #0005;
+ transition:transform .12s,box-shadow .12s,filter .12s;margin-bottom:4px}
+button.primary,a.button,button[aria-pressed=true]:not(#sound),.grid button[aria-pressed=true],.intel .spread button{
+ --top:#ffe294;--base:#ffc24b;--edge:#a26718;--rim:#ffdc89;color:#211808}
+button:hover,.button:hover{background:linear-gradient(var(--top),var(--base));filter:brightness(1.12);transform:translateY(-1px);text-decoration:none}
+button:not(:disabled):active,.button:active{transform:translateY(3px);box-shadow:inset 0 2px 5px #0003,0 1px var(--edge)}
+:focus-visible{outline:3px solid #83e2ff;outline-offset:4px}
+
+#lookup input{font:16px monospace}
+.intel{background:linear-gradient(115deg,#242e53,#1a2342);border-color:#495681;padding:18px}
+.intel article strong{color:#231803}#metrics div{background:#212d49}
+#message{background:#162039;color:#ffd99b}
+#tools{margin:20px 0;display:flex;flex-wrap:wrap;gap:12px}#tools input{min-width:min(100%,180px)}
+#publicList article{display:grid;grid-template-columns:1fr auto;gap:3px 10px;align-items:center}
+.badge{grid-column:2;grid-row:1/3;padding:4px 10px;border-radius:20px;background:#34405c;color:white;font-size:12px;text-transform:capitalize}
+.merged{color:#dcc4ff;background:#392e58}.open{color:#87efc8;background:#163d38}.closed{color:#ffc1bc;background:#512e3d}
+#guide{max-width:min(460px,90vw);background:#18213a;color:white;border:1px solid #546689;border-radius:18px;padding:26px}
+#guide::backdrop{background:#030817bf}#guide li{margin-bottom:14px}
+#up{position:fixed;bottom:22px;right:16px;z-index:3;font-size:20px}
+#sound:before{content:'♫ ';color:var(--gold)}#sound[aria-pressed=false]:before{content:'× '}
+#publicRefresh:before{content:'↻ ';font-size:17px}
+#who:empty{display:none}
+@media(max-width:800px){
+ main,header{padding:14px 4%}section,.intel{padding:15px}
+ #sky{padding:22px 18px 105px}#sky svg{height:126px;max-width:100%}
+ header .row{gap:8px}header button,header .button{font-size:13px;padding:9px}
+ #public h2{font-size:19px}#publicRefresh{padding:8px;font-size:13px}
+ #lookup input,#connect input,#add input{flex-basis:100%}
+ #publicList article{display:flex;flex-direction:column;align-items:start}
+ #publicList a{max-width:100%}
+}
+@media(prefers-reduced-motion:reduce){button,.button{transition:none}}
 </style>
-<header><strong><i></i> NightShift</strong><div class="row"><span id="who"></span><a class="button" target="_top" id="login" href="/signin-with-chatgpt?return_to=/">Log in with ChatGPT</a><a id="logout" target="_top" hidden href="/signout-with-chatgpt?return_to=/">Sign out</a></div></header>
-<main><div class="eyebrow">GitHub / Review desk</div><h1 id="headline">Your review queue</h1>
+<header><strong><i></i> NightShift</strong><div class="row"><button id="sound" aria-pressed="true">Sound on</button><button id="help">Guide</button>
+<span id="who"></span><a class="button" target="_top" id="login" href="/signin-with-chatgpt?return_to=/">Log in with ChatGPT</a><a id="logout" target="_top" hidden href="/signout-with-chatgpt?return_to=/">Sign out</a></div></header>
+<dialog id="guide" aria-labelledby="guideTitle"><h2 id="guideTitle">Your first review</h2>
+<ol><li>Enter a public repository like <b>cli/cli</b>. Use <b>/</b> to focus the repository field.</li>
+<li>Choose <b>Rank open PRs</b> to see what needs attention. Open a title to inspect the changes on GitHub.</li>
+<li>Log in for private checkmarks or open Teams to share a project, claim a review and mark it complete. These actions stay in NightShift.</li></ol>
+<p>Use Tab to move, Enter to activate, and Escape to close this guide. Press <b>?</b> to reopen it.</p>
+<button id="closeGuide" class="primary">Got it</button></dialog>
+<button id="up" hidden aria-label="Back to top"></button>
+<main><div id="sky">
+<svg aria-hidden="true" viewBox="0 0 440 230" preserveAspectRatio="xMaxYMax meet">
+<defs>
+<radialGradient id="halo"><stop stop-color="#ffdb93" stop-opacity=".5"/><stop offset="1" stop-color="#ffae71" stop-opacity="0"/></radialGradient>
+<linearGradient id="moon" x2=".3" y2="1"><stop stop-color="#fff2c2"/><stop offset="1" stop-color="#ffbb52"/></linearGradient>
+</defs>
+<circle cx="316" cy="102" r="128" fill="url(#halo)"/>
+<circle cx="316" cy="102" r="57" fill="url(#moon)"/>
+<path fill="#fff5dc" d="M127 42l2 7 7 2-7 2-2 7-2-7-7-2 7-2zm100 47 1 5 5 1-5 1-1 5-1-5-5-1 5-1zm167-61 2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>
+<path stroke="#fff" stroke-linecap="round" stroke-width="2.5" d="M86 91h0m70-67h0m46 39h0m49-35h0m161 56h0m-22 42h0M180 110h0M47 32h0"/>
+<path fill="#706495" d="M32 230l138-88 49 19 62-48 58 36 101-51v132"/>
+<path fill="#404477" d="M60 230l178-64 62 7 62-43 78 31v69"/>
+<path fill="#212d54" d="M110 230l90-54 31 5 102-36 107 55v30"/>
+<path fill="#10182f" d="M0 230l133-33 61 8 82-16 44 7 120-51v85"/>
+<g fill="#10182f"><path d="M146 205v-29a28 28 0 0 1 56 0v29z"/><path d="M172 159l34-31 12 13-36 27z"/><path d="M201 127l5-5 18 20-5 5z"/></g>
+<path stroke="#ffda85" stroke-width="4" d="M155 185h7m5 0h7m5 0h7"/>
+</svg>
+<div class="eyebrow">GitHub / Review desk</div><h1 id="headline">Your review queue</h1>
 <p id="intro">Sign in to create a team, share public repositories and track pull request reviews.</p>
-<div id="message" role="status" aria-live="polite"></div>
+</div><div id="message" role="status" aria-live="polite"></div>
 <section id="public" hidden>
 <div class="spread"><h2>Public pull requests</h2><button id="publicRefresh">Refresh</button></div>
 <form id="lookup"><input aria-label="Public GitHub repository" id="publicRepo" value="vsrupeshkumar/NightShift" required maxlength="160"><button class="primary">Explore repository</button></form>
 <p id="publicStatus" class="note" role="status"></p>
 <div class="intel" hidden id="publicIntel"></div>
+<div id="filters" hidden><div id="tools">
+<input id="query" type="search" aria-label="Find a pull request" placeholder="Search by title, author or #number">
+<select id="kind" aria-label="Pull request status"><option value="all">All states</option><option value="open">Open</option><option value="draft">Draft</option><option value="merged">Merged</option><option value="closed">Closed</option></select>
+<button id="resetFilters">Clear</button></div><small role="status" id="matches"></small></div>
 <div id="publicList"></div>
 <p><a href="/signin-with-chatgpt?return_to=/" target="_top">Sign in to save reviews or join a team</a></p>
 </section>
@@ -379,7 +467,7 @@ summary{cursor:pointer;font-weight:600;margin:12px 0}
 <div class="split"><section><div class="spread"><h2 id="label">Pull requests</h2><select id="filter" aria-label="Filter pull requests"><option value="all">All states</option><option>open</option><option>draft</option><option>merged</option><option>closed</option></select></div>
 <p class="note">Unreviewed first. New commits reopen your review.</p><div id="queue"></div></section>
 <aside><section><h2>Participants</h2><small>Your progress by PR author</small><div id="people"></div></section></aside></div>
-</div></div><p><a href="https://vsrupeshkumar.github.io/NightShift/demo/">Explore the separate sample shift ↗</a></p>
+</div></div><p><a href="https://vsrupeshkumar.github.io/NightShift/demo/" target="_blank" rel="noopener noreferrer">Explore the separate sample shift</a></p>
 </main><script>
 const $=id=>document.getElementById(id);
 function node(tag,label){const n=document.createElement(tag);n.textContent=label;return n}
@@ -514,6 +602,7 @@ async function load(action){
  $('intro').textContent=state.repo?'Up to 50 recently updated pull requests. Your checkmarks are private.':'Start with NightShift or paste a public repository URL.';
  $('repo').value=state.repo||'vsrupeshkumar/NightShift';$('board').hidden=!state.repo;
  if(state.repo)render();
+ $('personal').setAttribute('aria-pressed','true');$('shared').setAttribute('aria-pressed','false');
  if(!started){
    started=true;
    if(inviteCode||memory.read("workspace")==="team")mode(true);
@@ -568,6 +657,58 @@ let teamData,teamBusy=false;
 const memory={
  read(key){try{return localStorage.getItem(key)}catch{return null}},
  write(key,value){try{localStorage.setItem(key,value)}catch{}}
+};
+let audio;
+let muted=memory.read('nightshift-muted')==='yes';
+function soundLabel(){
+ $('sound').textContent=muted?'Sound off':'Sound on';
+ $('sound').setAttribute('aria-pressed',String(!muted));
+}
+function tick(){
+ if(muted||typeof AudioContext==='undefined')return;
+ try{
+   audio??=new AudioContext();
+   if(audio.state==='suspended')audio.resume().catch(()=>{});
+   const tone=audio.createOscillator(),gain=audio.createGain(),t=audio.currentTime;
+   tone.frequency.setValueAtTime(860,t);
+   tone.frequency.exponentialRampToValueAtTime(390,t+.045);
+   gain.gain.setValueAtTime(.045,t);
+   gain.gain.exponentialRampToValueAtTime(.0001,t+.06);
+   tone.connect(gain).connect(audio.destination);
+   tone.start(t);tone.stop(t+.065);
+ }catch{}
+}
+soundLabel();
+$('sound').onclick=()=>{
+ muted=!muted;memory.write('nightshift-muted',muted?'yes':'no');soundLabel();
+ if(!muted)tick();
+};
+document.addEventListener('click',tick,true);
+$('help').onclick=()=>$('guide').showModal();
+$('closeGuide').onclick=()=>$('guide').close();
+$('up').onclick=()=>{window.scrollTo(0,0);$('help').focus()};
+document.addEventListener('scroll',()=>{$('up').hidden=window.scrollY<500});
+document.addEventListener('keydown',e=>{
+ if(e.metaKey||e.ctrlKey||e.altKey||$('guide').open||e.target.matches('input,select,textarea'))return;
+ if(e.key==='?'){e.preventDefault();$('help').click()}
+ if(e.key==='/'){
+   const input=['publicRepo','repo','project','title'].map($).find(n=>n.getClientRects().length);
+   if(input){e.preventDefault();input.focus();input.select()}
+ }
+});
+function filterPublic(){
+ const term=$('query').value.trim().toLowerCase(),status=$('kind').value;
+ let count=0;
+ for(const row of $('publicList').children){
+   row.hidden=(status!=='all'&&status!==row.dataset.status)||!row.textContent.toLowerCase().includes(term);
+   if(!row.hidden)count++;
+ }
+ $('matches').textContent=count?count+' matching pull request'+(count===1?'':'s'):'No matching pull requests.';
+}
+$('query').oninput=filterPublic;
+$('kind').onchange=filterPublic;
+$('resetFilters').onclick=()=>{
+ $('query').value='';$('kind').value='all';filterPublic();$('query').focus()
 };
 function mode(shared){
  memory.write('workspace',shared?'team':'personal');
@@ -775,6 +916,7 @@ setInterval(syncTeam,12000);
 document.addEventListener('visibilitychange',syncTeam);
 let publicRequest=0;
 async function publicLookup(){
+ $('filters').hidden=true;
  intelligence('publicIntel');
  const serial=++publicRequest;
  const input=$('publicRepo').value.trim();
@@ -809,6 +951,10 @@ async function publicLookup(){
  }catch(error){if(serial===publicRequest)status.textContent=error.message}
 }
 function displayPublic(repo,rows,stamp){
+   if($('filters').dataset.repo!==repo){
+     $('query').value='';$('kind').value='all';$('filters').dataset.repo=repo;
+   }
+   $('filters').hidden=false;
    intelligence('publicIntel',repo);
    const status=$('publicStatus'),list=$('publicList');
    list.replaceChildren();
@@ -816,8 +962,12 @@ function displayPublic(repo,rows,stamp){
    for(const r of rows){
      const article=node('article',''),a=node('a','#'+r.number+' '+r.title);
      a.href='https://github.com/'+repo+'/pull/'+r.number;a.rel='noopener noreferrer';a.target='_blank';
-     article.append(a,node('div','@'+r.author+' · '+r.status+' · '+r.updated.slice(0,10)));list.append(article);
+     const badge=node('span',r.status);
+     badge.className='badge '+r.status;
+     article.dataset.status=r.status;
+     article.append(a,node('div','@'+r.author+' · '+r.updated.slice(0,10)),badge);list.append(article);
    }
+   filterPublic();
 }
 $('lookup').onsubmit=e=>{e.preventDefault();publicLookup()};
 $('publicRefresh').onclick=publicLookup;

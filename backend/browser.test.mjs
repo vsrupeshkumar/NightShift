@@ -263,3 +263,46 @@ test('priority retry, missing history, no open PRs and mobile layout',async t=>{
  await panel.getByText(/has no open/).waitFor();
  assert.equal(await panel.locator('article').count(),0);
 });
+
+test('guide, keyboard shortcuts, sound preference and public search on mobile',async t=>{
+ const browser=await launch(t),page=await open(browser,t,true);
+ await page.addInitScript(()=>{
+   window.tones=0;
+   const create=AudioContext.prototype.createOscillator;
+   AudioContext.prototype.createOscillator=function(){window.tones++;return create.call(this)};
+ });
+ await page.route(local+'/**',async route=>{
+   const url=route.request().url();
+   if(url===local+'/')return route.fulfill({contentType:'text/html',body:await (await worker.fetch(new Request(url),{})).text()});
+   if(url.endsWith('/api/public'))return route.fulfill({json:{rows:Array.from({length:16},(_,i)=>({number:i+1,title:'Review '+i,author:'dev'+i,status:i?'merged':'open',updated:'2026-01-01'}))}});
+   return route.fulfill({status:401,json:{}});
+ });
+ await page.goto(local);
+ await page.waitForSelector('#publicList article');
+ await page.keyboard.press('Tab');
+ assert.equal(await page.evaluate(()=>document.activeElement.id),'sound');
+ await page.keyboard.press('Enter');
+ assert.ok(await page.evaluate(()=>window.tones>0));
+ await page.reload();
+ assert.equal(await page.innerText('#sound'),'Sound off');
+ await page.keyboard.press('?');
+ await page.waitForSelector('dialog[open]');
+ await page.keyboard.press('Escape');
+ await page.keyboard.press('/');
+ assert.equal(await page.evaluate(()=>document.activeElement.id),'publicRepo');
+ await page.fill('#query','@dev5');
+ assert.equal(await page.locator('#publicList article:visible').count(),1);
+ await page.selectOption('#kind','open');
+ assert.match(await page.innerText('#matches'),/No matching/);
+ await page.click('#resetFilters');
+ assert.equal(await page.locator('#publicList article:visible').count(),16);
+ assert.equal(await page.evaluate(()=>window.tones),0);
+ await page.click('#sound');
+ await page.click('#help');
+ await page.click('#closeGuide');
+ assert.equal(await page.evaluate(()=>window.tones),3);
+ await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
+ await page.click('#up');
+ assert.equal(await page.evaluate(()=>window.scrollY),0);
+ await fits(page);
+});

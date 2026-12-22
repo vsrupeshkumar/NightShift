@@ -52,3 +52,18 @@ For the optional real-account check, use two consenting account holders in a tru
 ```sh
 NIGHTSHIFT_REAL_ACCOUNTS=1 node --test --test-name-pattern='two manual sign-ins' browser.test.mjs
 ```
+
+### Review desk navigation
+
+- Press **?** outside a text field to open the guide. Escape closes it.
+- Press **/** to focus the visible repository input. Use Tab and Shift+Tab
+  to move between controls, Enter to follow links and Space to press buttons.
+- In public mode, search the loaded rows by title, @author or #number.
+  Combine search with the status filter. Clear resets both. Switching
+  repositories resets the filters and Refresh keeps them.
+- Sound starts enabled. The header toggle saves the preference locally.
+  Clicks use short Web Audio tones when the browser permits playback.
+  The desk works without audio or local storage.
+
+Run `CHROMIUM_PATH=/usr/bin/chromium npm run test:browser` for the
+isolated journeys, including keyboard, filter and audio checks.
