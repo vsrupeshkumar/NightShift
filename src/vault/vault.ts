@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, copyFileSync, fsyncSync, lstatSync, openSync, realpathSync, rmSync, statSync } from "node:fs";
+import { closeSync, constants, copyFileSync, fsyncSync, lstatSync, openSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { capture, artifacts } from "../recovery/capture.ts";
-import { digest, inside, MAX_BYTES, newDirectory, regularFile, scratch } from "../recovery/git.ts";
+import { canonical, digest, inside, MAX_BYTES, newDirectory, regularFile, scratch } from "../recovery/git.ts";
 import { readPackage, restore } from "../recovery/restore.ts";
 import { decode, type VaultInput } from "./decode.ts";
 import { header, layers, parity, readAt, readKey, roles, seal, send, stripes, volume, type Metadata } from "./format.ts";
@@ -11,11 +11,11 @@ export interface Destinations { key: string; stores: string[] }
 export type Protection = Destinations & ({ repo: string; drafts: string[] } | { snapshot: string });
 
 function destinations(options: Destinations, source?: string) {
-  const dirs = options.stores.map(dir => realpathSync(dir));
+  const dirs = options.stores.map(dir => canonical(dir));
   if (dirs.length !== 3 || new Set(dirs).size !== 3 || dirs.some(dir => !statSync(dir).isDirectory())) {
     throw new Error("Select three distinct existing storage directories.");
   }
-  const keyPath = realpathSync(options.key);
+  const keyPath = canonical(options.key);
   if (dirs.some(dir => inside(dir, keyPath))) throw new Error("Keep the recovery key outside the part directories.");
   if (source && [keyPath, ...dirs].some(path => inside(source, path))) throw new Error("Keep key and parts outside the source.");
   return dirs;
@@ -83,7 +83,7 @@ function distribute(dir: string, stores: string[], secret: Buffer) {
 }
 
 export function protect(options: Protection) {
-  const source = realpathSync("repo" in options ? options.repo : options.snapshot);
+  const source = canonical("repo" in options ? options.repo : options.snapshot);
   const secret = readKey(options.key);
   const stores = destinations(options, source);
   if ("snapshot" in options) return distribute(source, stores, secret);

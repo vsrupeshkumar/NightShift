@@ -347,6 +347,12 @@ describe("the control room", () => {
     const trade = await call(Number(url.port), `/?${url.searchParams}`, { headers: { Host: url.host } });
     assert.equal(trade.status, 303);
     const exited = new Promise<number | null>((done) => child.once("exit", (code) => done(code)));
+    if (process.platform === "win32") {
+      // Node's child.kill("SIGINT") maps to TerminateProcess on Windows, so the Ctrl+C handler never runs.
+      child.kill();
+      await exited;
+      return;
+    }
     child.kill("SIGINT");
     assert.equal(await exited, 0);
     assert.match(out, /Control room closed\./);

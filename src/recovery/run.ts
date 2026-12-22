@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { isAlive, readJson, writeJsonAtomic } from "../util.ts";
-import { digest } from "./git.ts";
+import { canonical, digest } from "./git.ts";
 import { makeCase, measure, summarize, type Result, type Sample } from "./experiment.ts";
 import { readPackage, strategies, type Strategy } from "./restore.ts";
 import type { Artifact } from "./capture.ts";
@@ -52,7 +52,7 @@ export function createRun(home: string, request: Request): string {
   const dir = join(home, id);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (request.snapshot) {
-    const path = realpathSync(request.snapshot);
+    const path = canonical(request.snapshot);
     readPackage(path);
     writeJsonAtomic(join(dir, "input.json"), { path, fingerprint: digest(readFileSync(join(path, "contract.json"))) });
   } else if (kind === "package") throw new Error("A package is required.");

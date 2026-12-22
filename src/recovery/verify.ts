@@ -1,7 +1,7 @@
-import { readdirSync, realpathSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Contract } from "./capture.ts";
-import { blobId, expectedTree, fileMode, inventory, line, MAX_BYTES, MAX_PATHS, regularFile, safePath, type Entry } from "./git.ts";
+import { blobId, canonical, expectedTree, fileMode, inventory, line, MAX_BYTES, MAX_PATHS, regularFile, safePath, type Entry } from "./git.ts";
 
 function visibleFiles(root: string, index: Entry[], format: string) {
   const modes = new Map(index.map(e => [e.path, e.mode]));
@@ -29,8 +29,8 @@ export type Verification = ReturnType<typeof verify>;
 
 /** Deliberately independent from capture's delta builder. Walk the result, including unexpected files. */
 export function verify(target: string, expected: Contract) {
-  const root = realpathSync(target);
-  if (realpathSync(line(root, "rev-parse", "--show-toplevel")) !== root) throw new Error("Select a restored repository root.");
+  const root = canonical(target);
+  if (canonical(line(root, "rev-parse", "--show-toplevel")) !== root) throw new Error("Select a restored repository root.");
   const head = line(root, "rev-parse", "--verify", "HEAD");
   const ref = line(root, "rev-parse", "--symbolic-full-name", "HEAD");
   const index = inventory(root, "index");

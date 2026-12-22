@@ -22,7 +22,7 @@ export interface GitOptions {
 /** Runs git with no shell and no terminal prompt: overnight, a credential question must fail, not wait. */
 export async function git(cwd: string, args: readonly string[], options: GitOptions = {}): Promise<ExecResult> {
   const env = { ...process.env, ...options.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" };
-  const result = await execArgv("git", args, { cwd, env, timeoutMs: options.timeoutMs ?? 300_000, keepChars: options.keepChars });
+  const result = await execArgv("git", ["-c", "core.autocrlf=false", "-c", "core.eol=lf", ...args], { cwd, env, timeoutMs: options.timeoutMs ?? 300_000, keepChars: options.keepChars });
   if (result.code !== 0 && !options.allowFail) {
     const detail = (result.stderr || result.stdout).trim().split("\n").slice(-3).join(" / ");
     throw new GitError(`git ${args[0] ?? ""} failed (${result.code ?? result.signal}): ${detail}`, result);

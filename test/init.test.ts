@@ -88,7 +88,8 @@ test("init writes a config the loader accepts, a private .env of every key, and 
   assert.equal(loaded.config.publish.mode, "github");
   const dotenv = readFileSync(join(dir, ".env"), "utf8");
   for (const key of KEYS) assert.match(dotenv, new RegExp(`^${key.name}=$`, "m"));
-  assert.equal(statSync(join(dir, ".env")).mode & 0o777, 0o600);
+  if (process.platform === "win32") assert.equal(existsSync(join(dir, ".env")), true);
+  else assert.equal(statSync(join(dir, ".env")).mode & 0o777, 0o600);
   assert.match(readFileSync(join(dir, ".gitignore"), "utf8"), /^\.env$/m);
   assert.equal(result.keys.find((k) => k.key.name === "SONAR_TOKEN")?.set, true);
 

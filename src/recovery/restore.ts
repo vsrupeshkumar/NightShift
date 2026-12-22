@@ -1,7 +1,7 @@
-import { chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { artifactInfo, artifacts, type Artifact, type Change, type Contract } from "./capture.ts";
-import { blobId, git, inventory, line, MAX_BYTES, newDirectory, regularFile, safePath } from "./git.ts";
+import { blobId, canonical, git, inventory, line, MAX_BYTES, newDirectory, regularFile, safePath } from "./git.ts";
 import { verify } from "./verify.ts";
 
 export const strategies = ["history", "flat", "layered"] as const;
@@ -24,7 +24,7 @@ export function parseContract(dir: string, raw: Buffer): Contract {
 }
 
 export function readPackage(path: string): Contract {
-  const dir = realpathSync(path);
+  const dir = canonical(path);
   const c = parseContract(dir, regularFile(dir, "contract.json", MAX_BYTES));
   for (const artifact of artifacts) {
     const expected = c.artifacts[artifact];
@@ -83,7 +83,7 @@ function applyLayer(repo: string, layer: Change[], index: boolean, format: strin
 
 /** Omission is a controlled experiment. The sealed input must still be complete and intact. */
 export function restore(path: string, destination: string, strategy: Strategy = "layered", omit?: Artifact) {
-  const dir = realpathSync(path);
+  const dir = canonical(path);
   const c = readPackage(dir);
   if (omit === "history.bundle") throw new Error("History is required for reconstruction.");
   const repo = newDirectory(destination, dir);

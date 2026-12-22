@@ -18,7 +18,7 @@ const CLI = fileURLToPath(import.meta.url);
 /** True when this file is the program being run, not a module that a test imported. */
 const invokedDirectly = (() => {
   try {
-    return Boolean(process.argv[1]) && realpathSync(process.argv[1]!) === realpathSync(CLI);
+    return Boolean(process.argv[1]) && realpathSync.native(process.argv[1]!) === realpathSync.native(CLI);
   } catch {
     return false;
   }

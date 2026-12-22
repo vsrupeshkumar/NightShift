@@ -300,7 +300,7 @@ main,header{max-width:1160px;margin:auto;padding:20px 4%}header,.row,form,.sprea
 header,.spread{justify-content:space-between}header{border-bottom:1px solid #24221a}header strong{font-size:23px;letter-spacing:-1px}
 i{display:inline-block;background:#ffcc43;width:21px;height:21px;border:2px solid;border-radius:50%;box-shadow:inset 7px -2px #282519}
 h1,h2{font-family:Georgia,serif;font-weight:400;line-height:1.05;margin:12px 0}
-h1{font-size:clamp(38px,6vw,68px);letter-spacing:-.05em;overflow-wrap:anywhere}h2{font-size:29px}
+h1{font-size:clamp(38px,6vw,68px);letter-spacing:-.05em;overflow-wrap:break-word;word-break:normal}h2{font-size:29px}
 p{margin:8px 0 16px}a{color:#174980;text-underline-offset:3px}input,button,.button,select{font:inherit;border:1px solid #353127;background:#fffdf7;padding:10px 14px;border-radius:7px;color:inherit}
 button,.button{cursor:pointer;font-weight:600;font-size:14px}.primary,.button{background:#ffcc43;box-shadow:2px 2px #24221a}button:hover,.button:hover{background:#ffe8a3}button:disabled{opacity:.6}
 input{flex:1;min-width:0;width:100%}small,.note{color:#605b52;font-size:14px}#who{overflow-wrap:anywhere}
@@ -315,7 +315,7 @@ article a{font-weight:650}article button{margin-top:10px}.person{display:block;w
 [hidden]{display:none!important}form{margin-top:14px}.note{margin-top:12px}
 @media(max-width:740px){.split,.grid{grid-template-columns:1fr}.split aside{grid-row:1}section{padding:14px}article{padding:12px 0}#people{max-height:210px;overflow:auto}}
 #modes{margin:22px 0}button[aria-pressed=true]{background:#22201c;color:#fff}
-#projects,#owner,#ticket,#leave{margin-top:16px}#projects button,#teamName,select,#headline,#who{max-width:100%;overflow-wrap:anywhere}
+#projects,#owner,#ticket,#leave{margin-top:16px}#projects button,#teamName,select,#who{max-width:100%;overflow-wrap:anywhere}#headline{max-width:100%;overflow-wrap:break-word;word-break:normal}
 #metrics div{background:#26231f;color:white;border-radius:10px;padding:20px}
 #metrics strong{display:block;font:38px Georgia;color:#ffcc43}
 #tasks strong{display:block;margin-top:6px}#tasks button{margin-right:8px}
@@ -332,7 +332,11 @@ main,header{max-width:1180px;padding:20px 4%}
 header{border-color:var(--line)}header strong{display:flex;align-items:center;gap:10px}
 i{background:var(--gold);border:0;box-shadow:inset -7px 3px #0b1020;transform:rotate(-18deg);width:25px;height:25px}
 h1,h2{font-family:inherit;font-weight:680;letter-spacing:-.04em}
-h1{font-size:clamp(34px,4.5vw,58px)}h2{font-size:23px}
+h1{font-size:clamp(34px,4.5vw,58px);overflow-wrap:break-word;word-break:normal}h2{font-size:23px}
+progress{display:block;width:100%;height:10px;margin:12px 0 8px;border:0;border-radius:99px;overflow:hidden;background:#243150;accent-color:var(--gold)}
+progress::-webkit-progress-bar{background:#243150;border-radius:99px}
+progress::-webkit-progress-value{background:linear-gradient(90deg,#ffe294,#ffc24b);border-radius:99px}
+progress::-moz-progress-bar{background:#ffc24b;border-radius:99px}
 #sky{position:relative;isolation:isolate;padding:34px 30% 34px 32px;border-radius:22px;overflow:hidden;background:linear-gradient(118deg,#1c274a,#303d79 72%,#815f87);border:1px solid #424e76}
 #sky svg{position:absolute;right:0;bottom:0;height:100%;max-width:52%;z-index:-1}
 #intro{color:#dae2fa;margin:0;max-width:520px}
@@ -376,13 +380,16 @@ button:not(:disabled):active,.button:active{transform:translateY(3px);box-shadow
 #publicRefresh:before{content:'↻ ';font-size:17px}
 #who:empty{display:none}
 @media(max-width:800px){
- main,header{padding:14px 4%}section,.intel{padding:15px}
- #sky{padding:22px 18px 105px}#sky svg{height:126px;max-width:100%}
+ main,header{padding:14px 4% 96px}section,.intel{padding:15px}
+ #sky{padding:22px 18px 148px}#sky svg{height:126px;max-width:100%}
+ #sky h1,#intro{position:relative;z-index:1}
  header .row{gap:8px}header button,header .button{font-size:13px;padding:9px}
  #public h2{font-size:19px}#publicRefresh{padding:8px;font-size:13px}
- #lookup input,#connect input,#add input{flex-basis:100%}
+ #lookup input,#connect input,#add input,#tools input{flex-basis:100%}
+ #tools{align-items:stretch}#kind{flex:1;min-width:0}#resetFilters{flex:0 0 auto}
  #publicList article{display:flex;flex-direction:column;align-items:start}
  #publicList a{max-width:100%}
+ .spread{align-items:flex-start}
 }
 @media(prefers-reduced-motion:reduce){button,.button{transition:none}}
 </style>
@@ -582,6 +589,12 @@ globalThis.addEventListener?.('hashchange',()=>{
  openInvitation();
 });
 let state,person='',busy=false;
+function setHeadline(text){
+ const slash=text.indexOf('/');
+ if(slash>0&&slash<text.length-1&&!text.includes(' ')){
+  $('headline').replaceChildren(text.slice(0,slash+1),document.createElement('wbr'),text.slice(slash+1));
+ }else $('headline').textContent=text;
+}
 async function load(action){
  if(busy)return;
  busy=true;$('modes').inert=true;$('desk').inert=true;$('message').textContent='Loading your workspace…';
@@ -604,7 +617,7 @@ async function load(action){
  state=next;
  intelligence('deskIntel',state.repo);
  $('message').textContent='';$('login').hidden=true;$('logout').hidden=false;$('desk').hidden=false;
- $('who').textContent=state.name;$('headline').textContent=state.repo||'Choose your first repository';
+ $('who').textContent=state.name;setHeadline(state.repo||'Choose your first repository');
  $('intro').textContent=state.repo?'Up to 50 recently updated pull requests. Your checkmarks are private.':'Start with NightShift or paste a public repository URL.';
  $('repo').value=state.repo||'vsrupeshkumar/NightShift';$('board').hidden=!state.repo;
  if(state.repo)render();
@@ -721,7 +734,7 @@ function mode(shared){
  $('teams').hidden=!shared;$('desk').hidden=shared;
  $('personal').setAttribute('aria-pressed',String(!shared));
  $('shared').setAttribute('aria-pressed',String(shared));
- $('headline').textContent=shared?'Team workspace':state?.repo||'Choose your first repository';
+ setHeadline(shared?'Team workspace':state?.repo||'Choose your first repository');
  $('intro').textContent=shared?'Claim a review, track your progress and hand work back to your team.':'Choose a public repository. Only you can see your personal reviews.';
  $('message').textContent='';
  if(shared)runTeam(directory);
@@ -877,7 +890,7 @@ function signedOut(){
  for(const id of ['tasks','queue','people','roster','teamSelect','projects','metrics'])$(id).replaceChildren();
  $('public').hidden=false;publicLookup();
  for(const id of ['teams','desk','modes','logout'])$(id).hidden=true;
- $('who').textContent='';$('login').hidden=false;$('headline').textContent='Your review queue';
+ $('who').textContent='';$('login').hidden=false;setHeadline('Your review queue');
  $('intro').textContent=inviteCode?'Invitation received. Sign in, choose a display name and confirm Join team.':'Explore a public GitHub repository or sign in to create and join teams.';
 }
 

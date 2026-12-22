@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { capture, inspect, sensitiveFilename, type Contract } from "../recovery/capture.ts";
-import { digest, git, inside, newDirectory, paths, safePath, scratch } from "../recovery/git.ts";
+import { canonical, digest, git, inside, newDirectory, paths, safePath, scratch } from "../recovery/git.ts";
 import { restore } from "../recovery/restore.ts";
 import { decode } from "../vault/decode.ts";
 import { consume, validatePolicy, type AgentLimit, type Policy } from "./admission.ts";
@@ -27,7 +27,7 @@ function selected(book: Catalog) {
 }
 
 function record(loc: Location, book: Catalog) {
-  if (realpathSync(book.repo) !== book.repo || book.stores.some(d => realpathSync(d) !== d)) throw new Error("A configured root moved.");
+  if (canonical(book.repo) !== book.repo || book.stores.some(d => canonical(d) !== d)) throw new Error("A configured root moved.");
   const drafts = selected(book);
   const last = book.frames.at(-1);
   if (last) {
@@ -53,15 +53,15 @@ function record(loc: Location, book: Catalog) {
 }
 
 export function init(loc: Setup) {
-  const repo = realpathSync(loc.repo);
+  const repo = canonical(loc.repo);
   readKey(loc.key);
-  const key = realpathSync(loc.key);
+  const key = canonical(loc.key);
   if (inside(repo, key)) throw new Error("Choose a key outside the workspace.");
   const limit = loc.limit ?? 64;
   if (!Number.isInteger(limit) || limit < 2 || limit > 4096) throw new Error("Choose a limit from 2 to 4096.");
   const drafts = [...new Set(loc.drafts ?? [])].map(safePath);
   if (drafts.some(sensitiveFilename)) throw new Error("Sensitive draft names are refused.");
-  const given = loc.stores?.map(dir => realpathSync(dir));
+  const given = loc.stores?.map(dir => canonical(dir));
   if (given && (given.length !== 3 || new Set(given).size !== 3 || given.some(d => inside(repo, d) || inside(d, key)))) {
     throw new Error("Choose three distinct storage directories outside the workspace and keep the key separate.");
   }
@@ -171,8 +171,8 @@ export function checkpoint(loc: Location, change?: Boundary) {
 }
 
 export function safeDestination(loc: Location, book: Catalog, to: string) {
-  const path = join(realpathSync(dirname(resolve(to))), basename(resolve(to)));
-  if (existsSync(path) || [book.repo, realpathSync(loc.state), ...book.stores].some(root => inside(root, path))) {
+  const path = join(canonical(dirname(resolve(to))), basename(resolve(to)));
+  if (existsSync(path) || [book.repo, canonical(loc.state), ...book.stores].some(root => inside(root, path))) {
     throw new Error("Choose a new destination outside the workspace, timeline and storage directories.");
   }
   return path;

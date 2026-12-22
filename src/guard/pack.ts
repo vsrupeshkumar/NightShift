@@ -1,8 +1,8 @@
 /** Supplemental offline copy. Never changes the independently recoverable primary generations. */
 import { randomUUID } from "node:crypto";
-import { existsSync, renameSync, closeSync, fstatSync, mkdirSync, openSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, closeSync, fstatSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { digest, inside, MAX_BYTES, newDirectory, regularFile, scratch } from "../recovery/git.ts";
+import { canonical, digest, inside, MAX_BYTES, newDirectory, regularFile, scratch } from "../recovery/git.ts";
 import { readPackage, restore } from "../recovery/restore.ts";
 import { layers, limit, readAt, readKey, send } from "../vault/format.ts";
 import { exclusive, readCatalog, seal, unseal, type Location } from "./catalog.ts";
@@ -44,7 +44,7 @@ function readIndex(dir: string, key: Buffer): Index {
 }
 
 export function restorePack(loc: Location, to: string, id?: number) {
-  const dir = realpathSync(loc.state), key = readKey(loc.key);
+  const dir = canonical(loc.state), key = readKey(loc.key);
   const frames = readIndex(dir, key).frames;
   const frame = frames.find(f => f.id === (id ?? frames.length));
   if (!frame) throw new Error("Unknown packed checkpoint.");
@@ -59,8 +59,8 @@ export function restorePack(loc: Location, to: string, id?: number) {
 }
 
 export function syncPack(loc: Location, to: string) {
-  const state = realpathSync(to), book = readCatalog(loc);
-  if ([book.repo, realpathSync(loc.state), ...book.stores].some(root => inside(root, state))) {
+  const state = canonical(to), book = readCatalog(loc);
+  if ([book.repo, canonical(loc.state), ...book.stores].some(root => inside(root, state))) {
     throw new Error("Portable copies belong outside the working and storage directories.");
   }
   return exclusive({ state, key: loc.key }, () => pack(loc, state, digest, true));
@@ -68,7 +68,7 @@ export function syncPack(loc: Location, to: string) {
 
 export function pack(loc: Location, to: string, bucket = digest, append = false) {
   const book = readCatalog(loc), key = readKey(loc.key);
-  const dir = append ? realpathSync(to) : newDirectory(safeDestination(loc, book, to), realpathSync(loc.state));
+  const dir = append ? canonical(to) : newDirectory(safeDestination(loc, book, to), canonical(loc.state));
   const seen = new Map<string, number[]>();
   const index: Index = append ? readIndex(dir, key) : { version: 1, frames: [] };
   const previous = index.frames.length;

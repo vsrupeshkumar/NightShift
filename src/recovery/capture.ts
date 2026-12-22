@@ -1,6 +1,6 @@
-import { existsSync, lstatSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { blobId, digest, expectedTree, fileMode, git, inventory, line, MAX_BYTES, newDirectory, paths,
+import { blobId, canonical, digest, expectedTree, fileMode, git, inventory, line, MAX_BYTES, newDirectory, paths,
   regularFile, safePath, type Entry } from "./git.ts";
 
 export interface Change { path: string; data: string | null; mode: Entry["mode"] }
@@ -23,7 +23,7 @@ export interface Contract {
 }
 
 function sourceIdentity(repo: string) {
-  if (realpathSync(line(repo, "rev-parse", "--show-toplevel")) !== repo) throw new Error("Select the repository root.");
+  if (canonical(line(repo, "rev-parse", "--show-toplevel")) !== canonical(repo)) throw new Error("Select the repository root.");
   const head = line(repo, "rev-parse", "--verify", "HEAD");
   const ref = line(repo, "rev-parse", "--symbolic-full-name", "HEAD");
   const format = line(repo, "rev-parse", "--show-object-format");
@@ -123,7 +123,7 @@ export function artifactInfo(dir: string, name: Artifact) {
 
 /** Same inventory for guard polling and full capture. No bundle or index writes. */
 export function inspect(source: string, selected: string[] = [], deltas = true) {
-  const repo = realpathSync(source);
+  const repo = canonical(source);
   const base = sourceIdentity(repo);
   const head = inventory(repo, "head");
   const index = inventory(repo, "index");

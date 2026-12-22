@@ -9,8 +9,13 @@ export const MAX_BYTES = 32 * 1024 * 1024;
 export const MAX_PATHS = 30_000;
 export const digest = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
 
+/** Expand Windows 8.3 short names so Git's long `--show-toplevel` matches the path Node opened. */
+export function canonical(path: string): string {
+  return realpathSync.native(path);
+}
+
 export function scratch<T>(use: (dir: string) => T, base = tmpdir()): T {
-  const path = mkdtempSync(join(base, "stillgone-"));
+  const path = canonical(mkdtempSync(join(base, "stillgone-")));
   try {
     return use(path);
   } finally {
@@ -53,16 +58,17 @@ export function inside(base: string, path: string): boolean {
 }
 
 export function newDirectory(path: string, forbidden: string): string {
-  const target = join(realpathSync(dirname(resolve(path))), basename(resolve(path)));
+  const target = join(canonical(dirname(resolve(path))), basename(resolve(path)));
   if (inside(forbidden, target)) throw new Error("Choose a new directory outside the input directory.");
   mkdirSync(target, { mode: 0o700 });
   return target;
 }
 
 export function regularFile(root: string, path: string, limit: number): Buffer {
-  const file = join(root, safePath(path));
+  const base = canonical(root);
+  const file = join(base, safePath(path));
   const st = lstatSync(file);
-  if (!st.isFile() || st.size > limit || !inside(root, realpathSync(file))) {
+  if (!st.isFile() || st.size > limit || !inside(base, canonical(file))) {
     throw new Error("Expected a regular local file within the size limit.");
   }
   const data = readFileSync(file);

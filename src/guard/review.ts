@@ -1,7 +1,7 @@
 /** Archive-owner review. No external accounts, delegated privileges or network notifications. */
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { inspect } from "../recovery/capture.ts";
-import { digest, git, paths } from "../recovery/git.ts";
+import { canonical, digest, git, paths } from "../recovery/git.ts";
 import { exclusive, frameAt, readCatalog, save, type Catalog, type Location } from "./catalog.ts";
 import { now, safeDestination, signature } from "./guard.ts";
 import { validateTarget, type Target } from "./causal.ts";
@@ -202,7 +202,7 @@ export function reconcile(loc: Location, code: string, revision: number) {
     if (item.phase !== "publishing" || !item.destination) throw new Error("No interrupted delivery.");
     const path = item.destination;
     if (existsSync(path)) {
-      if (realpathSync(path) !== path) throw new Error("Destination moved.");
+      if (canonical(path) !== path) throw new Error("Destination moved.");
       const drafts = paths(git(path, ["ls-files", "--others", "-z"])).sort();
       const actual = inspect(path, drafts, false);
       if (signature({ ...actual, ...actual.base }) !== item.signature) throw new Error("Destination differs. Inspect the incomplete checkout.");

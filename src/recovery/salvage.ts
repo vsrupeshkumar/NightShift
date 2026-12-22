@@ -1,8 +1,8 @@
 /** Reassemble a trusted v1 capture from explicitly selected, possibly incomplete copies. */
-import { constants, copyFileSync, lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { artifacts, sensitiveFilename, stagedLayout, type Artifact, type Contract } from "./capture.ts";
-import { blobId, digest, git, inside, inventory, MAX_BYTES, MAX_PATHS, newDirectory, regularFile, safePath,
+import { blobId, canonical, digest, git, inside, inventory, MAX_BYTES, MAX_PATHS, newDirectory, regularFile, safePath,
   scratch, type Entry } from "./git.ts";
 import { parseChanges, parseContract, readPackage, restore, restoreHistory } from "./restore.ts";
 
@@ -87,7 +87,7 @@ function write(dir: string, name: string, raw: Buffer) {
 
 function publish(dir: string, out: string, roots: string[], fingerprint: string) {
   const target = resolve(out);
-  const parent = realpathSync(dirname(target));
+  const parent = canonical(dirname(target));
   if (roots.some(root => inside(root, parent))) throw new Error("Choose an output outside the input packages.");
   const dest = newDirectory(target, dir);
   try {
@@ -115,14 +115,14 @@ export function salvage(input: Rescue, out?: string) {
 }
 
 function reconstruct(input: Rescue, root: string, out?: string) {
-  const primary = realpathSync(input.target);
+  const primary = canonical(input.target);
   const { raw, c } = manifest(primary);
   const fingerprint = digest(raw);
   const sources = input.sources.map((s, i) => {
     if (s.kind === "file" && (!lstatSync(s.path).isFile() || sensitiveFilename(basename(s.path)))) {
       throw new Error("Choose a regular file. Sensitive filenames are refused.");
     }
-    return { ...s, path: realpathSync(s.path), source: i + 1 };
+    return { ...s, path: canonical(s.path), source: i + 1 };
   });
   const stores = [{ path: primary, source: 0 }, ...sources.filter(s => s.kind === "snapshot")];
   if (new Set([primary, ...sources.map(s => s.path)]).size !== sources.length + 1) throw new Error("Select distinct sources.");

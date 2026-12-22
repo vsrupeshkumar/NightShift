@@ -1,8 +1,8 @@
 /** An authenticated local timeline. Keys and source contents never go into the command receipts. */
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
-import { closeSync, fsyncSync, openSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { MAX_BYTES, regularFile } from "../recovery/git.ts";
+import { canonical, MAX_BYTES, regularFile } from "../recovery/git.ts";
 import { readKey, roles } from "../vault/format.ts";
 
 export type Location = { state: string; key: string };
@@ -44,7 +44,7 @@ export function seal(secret: Buffer, domain: Buffer, bytes: Buffer) {
 }
 
 export function readCatalog(loc: Location): Catalog {
-  const raw = regularFile(realpathSync(loc.state), file, MAX_BYTES);
+  const raw = regularFile(canonical(loc.state), file, MAX_BYTES);
   try {
     const book: Catalog = JSON.parse(unseal(readKey(loc.key), label, raw).toString());
     if (book.version !== 1 || !book.frames.length || book.stores.length !== 3) throw new Error();
