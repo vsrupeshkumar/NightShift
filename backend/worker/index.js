@@ -265,14 +265,20 @@ export default {
 // requests but no aggregate reviewDecision, so only explicit requests count.
 export function rankPulls(open, history, now) {
   const hour = 3600000;
+  // Parse each historical timestamp once, independent of queue size.
+  const peers = history.map(peer => {
+    const created = Date.parse(peer.created_at);
+    return {
+      number: peer.number,
+      observedHours: (now - created) / hour,
+      duration: peer.closed_at ? (Date.parse(peer.closed_at) - created) / hour : Infinity
+    };
+  });
   return open.map(pr => {
     const age = Math.max(0, Math.floor((now - Date.parse(pr.created_at)) / hour));
     let remaining = 0, sample = 0;
-    for (const peer of history) {
-      const created = Date.parse(peer.created_at);
-      if (peer.number === pr.number || !(now - created >= (age + 72) * hour)) continue;
-      const duration = peer.closed_at ? (Date.parse(peer.closed_at) - created) / hour : Infinity;
-      if (!(duration > age)) continue;
+    for (const {number, observedHours, duration} of peers) {
+      if (number === pr.number || !(observedHours >= age + 72 && duration > age)) continue;
       sample++;
       if (duration > age + 72) remaining++;
     }

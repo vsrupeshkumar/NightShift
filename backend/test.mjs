@@ -210,3 +210,23 @@ test('public review feed fallback is repository-specific and never used after a 
  assert.equal((await repositorySnapshot(db,'other/repo',github)).status,429);
  assert.equal((await repositorySnapshot(db,repo,async()=>new Response('',{status:404}))).status,404);
 });
+
+import {rankPulls} from './worker/index.js';
+
+test('priority includes a full 72-hour window and excludes self and early closures',()=>{
+  const now=Date.UTC(2026,5,20);
+  const ago=h=>new Date(now-h*3600000).toISOString();
+  const pr={number:1,created_at:ago(24),updated_at:ago(1)};
+  const history=[
+    {number:1,created_at:ago(120)},
+    {number:2,created_at:ago(96)},
+    {number:3,created_at:ago(95.99)},
+    {number:4,created_at:ago(120),closed_at:ago(96)},
+    {number:5,created_at:ago(120),closed_at:ago(24)},
+    {number:6,created_at:'unknown'}
+  ];
+  const [result]=rankPulls([pr],history,now);
+  assert.equal(result.sample,2);
+  assert.equal(result.remaining,1);
+  assert.equal(result.delay,10);
+});
