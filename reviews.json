@@ -1,6 +1,24 @@
 {
-  "fetched": 1797871884866,
+  "fetched": 1798124086651,
   "rows": [
+    {
+      "number": 10,
+      "title": "Bump the omega group with 2 updates",
+      "author": "dependabot[bot]",
+      "revision": "43ed12e6d8772cc25cf4607fa9dc30cf8ab13be3",
+      "updated": "2026-12-24T14:54:45Z",
+      "created": "2026-12-24T14:54:44Z",
+      "status": "open"
+    },
+    {
+      "number": 9,
+      "title": "Bump SonarSource/sonarqube-scan-action from 8.5.1 to 9.0.0",
+      "author": "dependabot[bot]",
+      "revision": "00acf2c2e72d0e89356e78f3e6c9c551abc5a1d0",
+      "updated": "2026-12-24T14:54:33Z",
+      "created": "2026-12-24T14:54:32Z",
+      "status": "open"
+    },
     {
       "number": 8,
       "title": "Extend selective rollback to ten more languages and pair GitHub with …",
