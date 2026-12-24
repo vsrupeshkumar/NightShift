@@ -1,6 +1,15 @@
 {
-  "fetched": 1798124086651,
+  "fetched": 1798124111729,
   "rows": [
+    {
+      "number": 11,
+      "title": "Bump web-tree-sitter from 0.25.10 to 0.27.3",
+      "author": "dependabot[bot]",
+      "revision": "394faaf2e252013dae575dbef194cc2b57a93725",
+      "updated": "2026-12-24T14:54:55Z",
+      "created": "2026-12-24T14:54:54Z",
+      "status": "open"
+    },
     {
       "number": 10,
       "title": "Bump the omega group with 2 updates",
