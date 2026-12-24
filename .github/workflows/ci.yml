@@ -45,7 +45,7 @@ jobs:
 
       - name: SonarQube Cloud analysis and quality gate
         if: env.SONAR_TOKEN != ''
-        uses: SonarSource/sonarqube-scan-action@v8.5.1
+        uses: SonarSource/sonarqube-scan-action@v9.0.0
         with:
           # Wait for the quality gate and fail this job when it fails, so a required CI check blocks the merge.
           args: -Dsonar.qualitygate.wait=true
