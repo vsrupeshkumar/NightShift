@@ -43,7 +43,7 @@
   "dependencies": {
     "@future-agi/omega-core": "1.2.0",
     "@future-agi/omega-memory": "1.2.0",
-    "@typescript-eslint/parser": "8.76.0",
+    "@typescript-eslint/parser": "8.77.0",
     "eslint": "10.17.0",
     "eslint-plugin-sonarjs": "4.2.3",
     "tree-sitter-wasms": "0.1.13",
