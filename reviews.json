@@ -1,6 +1,15 @@
 {
-  "fetched": 1798124111729,
+  "fetched": 1798728824664,
   "rows": [
+    {
+      "number": 10,
+      "title": "Bump the omega group with 2 updates",
+      "author": "dependabot[bot]",
+      "revision": "43ed12e6d8772cc25cf4607fa9dc30cf8ab13be3",
+      "updated": "2026-12-31T14:53:35Z",
+      "created": "2026-12-24T14:54:44Z",
+      "status": "open"
+    },
     {
       "number": 11,
       "title": "Bump web-tree-sitter from 0.25.10 to 0.27.3",
@@ -8,15 +17,6 @@
       "revision": "394faaf2e252013dae575dbef194cc2b57a93725",
       "updated": "2026-12-24T14:54:55Z",
       "created": "2026-12-24T14:54:54Z",
-      "status": "open"
-    },
-    {
-      "number": 10,
-      "title": "Bump the omega group with 2 updates",
-      "author": "dependabot[bot]",
-      "revision": "43ed12e6d8772cc25cf4607fa9dc30cf8ab13be3",
-      "updated": "2026-12-24T14:54:45Z",
-      "created": "2026-12-24T14:54:44Z",
       "status": "open"
     },
     {
