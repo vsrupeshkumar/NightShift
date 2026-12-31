@@ -1,13 +1,22 @@
 {
-  "fetched": 1798728824664,
+  "fetched": 1798728891070,
   "rows": [
     {
       "number": 10,
       "title": "Bump the omega group with 2 updates",
       "author": "dependabot[bot]",
       "revision": "43ed12e6d8772cc25cf4607fa9dc30cf8ab13be3",
-      "updated": "2026-12-31T14:53:35Z",
+      "updated": "2026-12-31T14:54:38Z",
       "created": "2026-12-24T14:54:44Z",
+      "status": "open"
+    },
+    {
+      "number": 12,
+      "title": "Bump @typescript-eslint/parser from 8.76.0 to 8.77.0 in the sonarjs group",
+      "author": "dependabot[bot]",
+      "revision": "f1cbb339628cae3f220e6a4c7c6b475256a8e5bd",
+      "updated": "2026-12-31T14:54:36Z",
+      "created": "2026-12-31T14:54:34Z",
       "status": "open"
     },
     {
